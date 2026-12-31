@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import {
@@ -37,8 +38,20 @@ import {
 } from '../services/quranService';
 import {
   advanceRecitationCursor,
+  computeNewSpokenTokens,
   normalizeRecitationWord,
+  tokenizeArabicTranscript,
 } from '../services/recitationMatcher';
+import {
+  detectTimingTajweedSlip,
+  extractPrimaryTajweedRulesForMistake,
+  extractWordTajweedRules,
+  formatTajweedReportText,
+  groupTajweedMistakesByRule,
+  type TajweedIssueSource,
+  type TajweedMistakeRecord,
+  type WordTajweedOccurrence,
+} from '../services/tajweedAnalyzer';
 import {
   buildWordAudioKey,
   playSingleWordAudio,
@@ -89,7 +102,10 @@ interface FlattenedMushafWord {
   verseNumber: number;
   wordIndexInVerse: number;
   isLastInVerse: boolean;
+  /** Visual token (plain or color-coded depending on settings.tajweedMode) */
   token: TajweedWordToken;
+  /** Always contains verified Tajweed rule markup for exact Tajweed analysis even when display mode is plain */
+  tajweedToken: TajweedWordToken;
   matchNorm: string;
 }
 
@@ -177,9 +193,12 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [showAudioHelper, setShowAudioHelper] = useState(false);
   const [showTafsirHelper, setShowTafsirHelper] = useState(false);
+  const [showTajweedInspector, setShowTajweedInspector] = useState(false);
   const [activeWordKey, setActiveWordKey] = useState<string | null>(null);
   const [sheikhRepeatCount, setSheikhRepeatCount] = useState<number>(1);
   const [sheikhRepeatPassage, setSheikhRepeatPassage] = useState<boolean>(false);
+  const [tajweedMistakes, setTajweedMistakes] = useState<TajweedMistakeRecord[]>([]);
+  const [liveTajweedAlert, setLiveTajweedAlert] = useState<TajweedMistakeRecord | null>(null);
 
   const reciter = getReciterById(settings.preferredReciterId);
 
@@ -195,9 +214,15 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const restartTimerRef = useRef<number | null>(null);
+  const watchdogTimerRef = useRef<number | null>(null);
+  const lastSpeechActivityRef = useRef<number>(0);
+  const lastWordAdvanceTimeRef = useRef<number>(0);
+  const slotTokensRef = useRef<Map<number, string[]>>(new Map());
   const shouldKeepListeningRef = useRef(false);
   const cursorRef = useRef(0);
   const expectedNormsRef = useRef<string[]>([]);
+  const expectedVerseNumsRef = useRef<number[]>([]);
+  const wordsRef = useRef<FlattenedMushafWord[]>([]);
 
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
 
@@ -233,13 +258,16 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     let globalIdx = 0;
 
     for (const verse of passageVerses) {
-      const tajweedMarkup =
-        settings.tajweedMode && quranTajweed
-          ? getTajweedVerseMarkup(quranTajweed, surahNum, verse.number)
-          : undefined;
-      const displayTokens = splitTajweedIntoWords(verse.text, tajweedMarkup).filter(
+      const verifiedTajweedMarkup = quranTajweed
+        ? getTajweedVerseMarkup(quranTajweed, surahNum, verse.number)
+        : undefined;
+      const tajweedTokens = splitTajweedIntoWords(verse.text, verifiedTajweedMarkup).filter(
         (t) => t.wbwAudioIndex !== null
       );
+      const displayTokens = settings.tajweedMode
+        ? tajweedTokens
+        : splitTajweedIntoWords(verse.text, undefined).filter((t) => t.wbwAudioIndex !== null);
+
       const cleanVerseStr = searchDataset?.surahs[surahNum - 1]?.verses[verse.number - 1];
       const cleanWords = cleanVerseStr ? cleanVerseStr.trim().split(/\s+/) : [];
 
@@ -252,6 +280,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           wordIndexInVerse: wIdx,
           isLastInVerse: wIdx === displayTokens.length - 1,
           token: tok,
+          tajweedToken: tajweedTokens[wIdx] ?? tok,
           matchNorm: normalizeRecitationWord(cleanCandidate),
         });
         globalIdx += 1;
@@ -262,7 +291,44 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
 
   useEffect(() => {
     expectedNormsRef.current = words.map((w) => w.matchNorm);
+    expectedVerseNumsRef.current = words.map((w) => w.verseNumber);
+    wordsRef.current = words;
   }, [words]);
+
+  const recordTajweedMistake = useCallback(
+    (
+      word: FlattenedMushafWord,
+      occ: WordTajweedOccurrence,
+      source: TajweedIssueSource,
+      reasonArabic: string,
+      showLiveBanner = true
+    ) => {
+      const recId = `tj-${surahNum}-${word.verseNumber}-${word.globalIndex}-${occ.rule.ruleClass}`;
+      const record: TajweedMistakeRecord = {
+        id: recId,
+        surahNumber: surahNum,
+        verseNumber: word.verseNumber,
+        globalWordIndex: word.globalIndex,
+        wordPlain: word.token.plain,
+        wbwAudioIndex: word.token.wbwAudioIndex,
+        ruleClass: occ.rule.ruleClass,
+        ruleNameArabic: occ.rule.nameArabic,
+        cssColorVar: occ.rule.cssColorVar,
+        explanationArabic: occ.rule.explanationArabic,
+        matchedLetters: occ.matchedLetters,
+        source,
+        reasonArabic,
+      };
+      setTajweedMistakes((prev) => {
+        if (prev.some((p) => p.id === recId)) return prev;
+        return [...prev, record];
+      });
+      if (showLiveBanner) {
+        setLiveTajweedAlert(record);
+      }
+    },
+    [surahNum]
+  );
 
   useEffect(() => {
     cursorRef.current = revealedCount;
@@ -276,9 +342,14 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   const stopListening = useCallback(() => {
     shouldKeepListeningRef.current = false;
     setIsListening(false);
+    slotTokensRef.current.clear();
     if (restartTimerRef.current !== null) {
       window.clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
+    }
+    if (watchdogTimerRef.current !== null) {
+      window.clearInterval(watchdogTimerRef.current);
+      watchdogTimerRef.current = null;
     }
     if (recognitionRef.current) {
       try {
@@ -295,6 +366,8 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     stopListening();
     setRevealedCount(0);
     setErrorIndices(new Set());
+    setTajweedMistakes([]);
+    setLiveTajweedAlert(null);
     setHeardText('');
     setSpeechError(null);
   }, [surahNum, startVerse, endVerse, stopListening]);
@@ -315,41 +388,113 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     }
 
     try {
+      slotTokensRef.current.clear();
+      lastSpeechActivityRef.current = Date.now();
+      lastWordAdvanceTimeRef.current = Date.now();
+
       const rec = new Ctor();
       rec.lang = 'ar-SA';
       rec.continuous = true;
       rec.interimResults = true;
 
       rec.onresult = (event) => {
-        let combined = '';
+        lastSpeechActivityRef.current = Date.now();
         const startIdx = Math.max(0, event.resultIndex);
-        for (let i = startIdx; i < event.results.length; i++) {
-          combined += ' ' + (event.results[i]?.[0]?.transcript ?? '');
-        }
-        const trimmed = combined.trim();
-        if (!trimmed) return;
-        setHeardText(trimmed);
+        let latestDisplay = '';
 
-        const step = advanceRecitationCursor(
-          expectedNormsRef.current,
-          cursorRef.current,
-          trimmed,
-          3,
-          24
-        );
-        if (step.advancedBy > 0) {
-          cursorRef.current = step.newCursor;
-          setRevealedCount(step.newCursor);
-          if (step.skippedIndices.length > 0) {
-            setErrorIndices((prev) => {
-              const next = new Set(prev);
-              for (const idx of step.skippedIndices) next.add(idx);
-              return next;
-            });
+        for (let i = startIdx; i < event.results.length; i++) {
+          const resultObj = event.results[i];
+          const transcript = (resultObj?.[0]?.transcript ?? '').trim();
+          if (!transcript) continue;
+          latestDisplay = transcript;
+
+          const currentSlotTokens = tokenizeArabicTranscript(transcript);
+          const prevSlotTokens = slotTokensRef.current.get(i) ?? [];
+          const deltaTokens = computeNewSpokenTokens(prevSlotTokens, currentSlotTokens);
+          slotTokensRef.current.set(i, currentSlotTokens);
+
+          if (deltaTokens.length === 0) continue;
+
+          const prevCursor = cursorRef.current;
+          const step = advanceRecitationCursor(expectedNormsRef.current, prevCursor, deltaTokens, {
+            localLookahead: 3,
+            ayahJumpLookahead: 24,
+            verseNumbers: expectedVerseNumsRef.current,
+            isInterim: !resultObj.isFinal,
+          });
+
+          const nowMs = Date.now();
+
+          if (step.advancedBy > 0) {
+            // Assistive Tajweed timing check on smooth single-word advance (Madd / Ghunnah pacing)
+            if (step.advancedBy === 1 && step.skippedIndices.length === 0) {
+              const wordObj = wordsRef.current[prevCursor];
+              const elapsedMs = nowMs - lastWordAdvanceTimeRef.current;
+              if (wordObj) {
+                const timingSlip = detectTimingTajweedSlip(wordObj.tajweedToken, elapsedMs);
+                if (timingSlip) {
+                  recordTajweedMistake(
+                    wordObj,
+                    timingSlip,
+                    'timing_assist',
+                    `رصد صوتي مساعد: مرور سريع على موضع «${timingSlip.rule.nameArabic}» — تحقّق من استيفاء مقدار الحكم`,
+                    true
+                  );
+                }
+              }
+            }
+
+            lastWordAdvanceTimeRef.current = nowMs;
+            cursorRef.current = step.newCursor;
+            setRevealedCount(step.newCursor);
+
+            if (step.skippedIndices.length > 0) {
+              setErrorIndices((prev) => {
+                const next = new Set(prev);
+                for (const idx of step.skippedIndices) next.add(idx);
+                return next;
+              });
+              // Identify exact Tajweed rules on skipped/confused words
+              for (const skippedIdx of step.skippedIndices) {
+                const skippedWord = wordsRef.current[skippedIdx];
+                if (!skippedWord) continue;
+                const primaryRules = extractPrimaryTajweedRulesForMistake(skippedWord.tajweedToken);
+                for (const occ of primaryRules) {
+                  recordTajweedMistake(
+                    skippedWord,
+                    occ,
+                    'word_mistake',
+                    `كلمة متخطّاة/ملتبسة تحتوي على حكم «${occ.rule.nameArabic}»`,
+                    true
+                  );
+                }
+              }
+            }
+
+            if (step.newCursor >= expectedNormsRef.current.length) {
+              stopListening();
+              break;
+            }
+          } else if (step.stumbledAtCursor && resultObj.isFinal) {
+            // User stumbled on the current expected word -> highlight exact Tajweed rule inside it if present
+            const stuckWord = wordsRef.current[prevCursor];
+            if (stuckWord) {
+              const primaryRules = extractPrimaryTajweedRulesForMistake(stuckWord.tajweedToken);
+              if (primaryRules[0]) {
+                recordTajweedMistake(
+                  stuckWord,
+                  primaryRules[0],
+                  'word_mistake',
+                  `توقّف أو اختلاف نطق عند موضع «${primaryRules[0].rule.nameArabic}»`,
+                  true
+                );
+              }
+            }
           }
-          if (step.newCursor >= expectedNormsRef.current.length) {
-            stopListening();
-          }
+        }
+
+        if (latestDisplay) {
+          setHeardText(latestDisplay);
         }
       };
 
@@ -367,7 +512,6 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
 
       rec.onend = () => {
         if (shouldKeepListeningRef.current && cursorRef.current < expectedNormsRef.current.length) {
-          // Create a fresh recognition instance gently after 220ms for smooth iOS Safari continuity
           restartTimerRef.current = window.setTimeout(() => {
             if (shouldKeepListeningRef.current && cursorRef.current < expectedNormsRef.current.length) {
               launchRecognitionSession();
@@ -381,11 +525,28 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
       recognitionRef.current = rec;
       rec.start();
       setIsListening(true);
+
+      // Watchdog: recovers automatically if iPhone Safari / Chrome silently stalls the mic stream
+      if (watchdogTimerRef.current !== null) {
+        window.clearInterval(watchdogTimerRef.current);
+      }
+      watchdogTimerRef.current = window.setInterval(() => {
+        if (!shouldKeepListeningRef.current) return;
+        const idleMs = Date.now() - lastSpeechActivityRef.current;
+        if (idleMs > 9500 && recognitionRef.current) {
+          lastSpeechActivityRef.current = Date.now();
+          try {
+            recognitionRef.current.stop(); // triggers clean onend auto-restart!
+          } catch {
+            // ignore
+          }
+        }
+      }, 3000);
     } catch {
       setSpeechError('تعذّر بدء الاستماع من الميكروفون. اضغط «استئناف التلاوة بالمايك» للمحاولة.');
       stopListening();
     }
-  }, [stopListening]);
+  }, [recordTajweedMistake, stopListening]);
 
   const startListening = () => {
     setSpeechError(null);
@@ -393,17 +554,33 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     launchRecognitionSession();
   };
 
-  const revealNextWord = useCallback((markAsError: boolean) => {
-    setRevealedCount((prev) => {
-      if (prev >= expectedNormsRef.current.length) return prev;
-      if (markAsError) {
-        setErrorIndices((h) => new Set(h).add(prev));
-      }
-      const next = prev + 1;
-      cursorRef.current = next;
-      return next;
-    });
-  }, []);
+  const revealNextWord = useCallback(
+    (markAsError: boolean) => {
+      setRevealedCount((prev) => {
+        if (prev >= expectedNormsRef.current.length) return prev;
+        if (markAsError) {
+          setErrorIndices((h) => new Set(h).add(prev));
+          const wObj = wordsRef.current[prev];
+          if (wObj) {
+            const primary = extractPrimaryTajweedRulesForMistake(wObj.tajweedToken);
+            if (primary[0]) {
+              recordTajweedMistake(
+                wObj,
+                primary[0],
+                'word_mistake',
+                `كلمة احتجت تلميحاً فيها وتحتوي على «${primary[0].rule.nameArabic}»`,
+                false
+              );
+            }
+          }
+        }
+        const next = prev + 1;
+        cursorRef.current = next;
+        return next;
+      });
+    },
+    [recordTajweedMistake]
+  );
 
   const revealCurrentVerse = () => {
     if (revealedCount >= words.length) return;
@@ -417,6 +594,20 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
       for (let i = revealedCount; i < endIdx; i++) next.add(i);
       return next;
     });
+    for (let i = revealedCount; i < endIdx; i++) {
+      const wObj = words[i];
+      if (!wObj) continue;
+      const primary = extractPrimaryTajweedRulesForMistake(wObj.tajweedToken);
+      if (primary[0]) {
+        recordTajweedMistake(
+          wObj,
+          primary[0],
+          'word_mistake',
+          `آية مكشوفة بالكامل — تحتوي هذه الكلمة على «${primary[0].rule.nameArabic}»`,
+          false
+        );
+      }
+    }
     cursorRef.current = endIdx;
     setRevealedCount(endIdx);
   };
@@ -432,6 +623,8 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     cursorRef.current = 0;
     setRevealedCount(0);
     setErrorIndices(new Set());
+    setTajweedMistakes([]);
+    setLiveTajweedAlert(null);
     setHeardText('');
     setSpeechError(null);
   };
@@ -477,6 +670,59 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     revealedCount > 0
       ? Math.max(0, Math.round(((revealedCount - totalMistakeWords) / revealedCount) * 100))
       : 100;
+
+  const groupedTajweedMistakes = useMemo(
+    () => groupTajweedMistakesByRule(tajweedMistakes),
+    [tajweedMistakes]
+  );
+
+  const currentVerseTajweedBreakdown = useMemo(() => {
+    const vWords = words.filter((w) => w.verseNumber === currentVerseNumber);
+    return vWords
+      .map((w) => ({
+        word: w,
+        rules: extractWordTajweedRules(w.tajweedToken),
+      }))
+      .filter((entry) => entry.rules.length > 0);
+  }, [currentVerseNumber, words]);
+
+  const handleSaveTajweedMistakesToNotebook = async () => {
+    if (!surahMeta || tajweedMistakes.length === 0) return;
+    // Group by ayah so each ayah note lists every exact Tajweed rule clearly
+    const byVerse = new Map<number, TajweedMistakeRecord[]>();
+    for (const m of tajweedMistakes) {
+      const list = byVerse.get(m.verseNumber) ?? [];
+      list.push(m);
+      byVerse.set(m.verseNumber, list);
+    }
+    for (const [vNum, items] of byVerse.entries()) {
+      const summaryLines = items
+        .map((i) => `${i.ruleNameArabic} في «${i.wordPlain}»`)
+        .join(' • ');
+      await addOrIncrementErrorNote({
+        surahNumber: surahNum,
+        verseNumber: vNum,
+        category: 'personal_note',
+        note: `أخطاء وتنبيهات تجويد في سورة ${surahMeta.nameArabic} آية ${vNum}: ${summaryLines}`,
+        summary: `تجميع ${items.length} موضع تجويد (${Array.from(new Set(items.map((x) => x.ruleNameArabic))).join('، ')})`,
+      });
+    }
+    showToast(
+      `تم حفظ ${toArabicDigits(tajweedMistakes.length)} خطأ/تنبيه تجويد بالتفصيل في دفتر الأخطاء ✓`
+    );
+  };
+
+  const handleCopyTajweedReport = async () => {
+    if (!surahMeta || tajweedMistakes.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(
+        formatTajweedReportText(surahMeta.nameArabic, tajweedMistakes)
+      );
+      showToast('تم نسخ تقرير أخطاء التجويد إلى الحافظة ✓');
+    } catch {
+      showToast('يمكنك حفظ أخطاء التجويد مباشرة في دفتر الأخطاء.');
+    }
+  };
 
   const handleSaveAllMistakesToNotebook = async () => {
     if (!surahMeta || mistakesByAyah.length === 0) return;
@@ -745,6 +991,21 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setShowTajweedInspector((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              showTajweedInspector
+                ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                : 'border-wird-border text-wird-muted hover:border-wird-emerald hover:text-wird-emerald'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>
+              أحكام التجويد
+              {tajweedMistakes.length > 0 ? ` (${toArabicDigits(tajweedMistakes.length)})` : ''}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setShowTafsirHelper((v) => !v)}
             className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               showTafsirHelper
@@ -813,7 +1074,130 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
             </div>
           )}
           {actionToast && <p className="text-xs font-semibold text-wird-emerald">{actionToast}</p>}
+          {liveTajweedAlert && (
+            <div className="flex items-start justify-between gap-2 rounded-xl border border-wird-border bg-wird-surfaceAlt/80 px-3.5 py-2.5 text-xs">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-1.5 font-bold text-wird-text">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: liveTajweedAlert.cssColorVar }}
+                  />
+                  <span>تنبيه تجويد (مساعد):</span>
+                  <span style={{ color: liveTajweedAlert.cssColorVar }}>
+                    {liveTajweedAlert.ruleNameArabic}
+                  </span>
+                  <span className="font-normal text-wird-muted">
+                    — آية {toArabicDigits(liveTajweedAlert.verseNumber)} • «{liveTajweedAlert.wordPlain}»
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-wird-muted">
+                  {liveTajweedAlert.explanationArabic}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLiveTajweedAlert(null)}
+                className="shrink-0 rounded-lg p-1 text-wird-muted hover:text-wird-text"
+                aria-label="إغلاق تنبيه التجويد"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* Exact Tajweed Inspector for Current Ayah (shows EVERY Tajweed rule + 1-tap log!) */}
+        {showTajweedInspector && (
+          <div className="space-y-3 rounded-2xl border border-wird-emerald/25 bg-wird-surfaceAlt/55 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-wird-text">
+                  أحكام التجويد في الآية {toArabicDigits(currentVerseNumber)} (اضغط على أي حكم لتسجيل خطأ فيه)
+                </p>
+                <p className="text-[11px] text-wird-muted">
+                  يعرض لك الأحكام الموثّقة كلمةً بكلمة لمعرفة نوع الحكم الذي أخطأت فيه بالضبط وتجميعه في التقرير.
+                </p>
+              </div>
+            </div>
+
+            {currentVerseTajweedBreakdown.length === 0 ? (
+              <p className="text-xs text-wird-muted">
+                لا توجد أحكام تجويد بارزة مسجّلة على هذه الآية.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {currentVerseTajweedBreakdown.map(({ word, rules }) => (
+                  <div
+                    key={word.globalIndex}
+                    className="rounded-xl border border-wird-border bg-wird-surface p-2.5"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (word.token.wbwAudioIndex !== null) {
+                            playSingleWordAudio(
+                              surahNum,
+                              word.verseNumber,
+                              word.token.wbwAudioIndex,
+                              settings.playbackSpeed
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 text-right hover:opacity-80"
+                        title="اضغط لسماع نطق هذه الكلمة"
+                      >
+                        <Volume2 className="h-3.5 w-3.5 text-wird-emerald" />
+                        <span className="quran-text text-xl leading-none text-wird-text">
+                          <RenderTajweedSegments segments={word.tajweedToken.segments} />
+                        </span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {rules.map((occ) => {
+                        const recId = `tj-${surahNum}-${word.verseNumber}-${word.globalIndex}-${occ.rule.ruleClass}`;
+                        const alreadyLogged = tajweedMistakes.some((m) => m.id === recId);
+                        return (
+                          <button
+                            key={occ.rule.ruleClass}
+                            type="button"
+                            onClick={() => {
+                              if (alreadyLogged) {
+                                setTajweedMistakes((prev) => prev.filter((m) => m.id !== recId));
+                              } else {
+                                recordTajweedMistake(
+                                  word,
+                                  occ,
+                                  'self_logged',
+                                  `خطأ تجويد مُسجَّل في «${occ.rule.nameArabic}»`,
+                                  false
+                                );
+                                showToast(`تم تسجيل خطأ تجويد: ${occ.rule.nameArabic} ✓`);
+                              }
+                            }}
+                            title={occ.rule.explanationArabic}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                              alreadyLogged
+                                ? 'border-red-500/50 bg-red-500/10 text-[#c81e1e] dark:text-[#f87171]'
+                                : 'border-wird-border bg-wird-bg text-wird-text hover:border-wird-emerald'
+                            }`}
+                          >
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: occ.rule.cssColorVar }}
+                            />
+                            <span>{occ.rule.nameArabic}</span>
+                            {alreadyLogged ? <span>✓ مسجّل</span> : <span className="opacity-65">+ خطأ</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Live Sheikh Audio Bar During Recitation (choose Sheikh, play passage/ayah, repeat 1x/2x/3x/5x/∞, speed 0.75x..2x) */}
         {(showAudioHelper || sheikhPlayer.isPlaying || sheikhPlayer.audioError) && (
@@ -1116,29 +1500,40 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                       />
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {wList.map((fw) => (
-                        <button
-                          key={fw.globalIndex}
-                          type="button"
-                          onClick={() => {
-                            if (fw.token.wbwAudioIndex !== null) {
-                              playSingleWordAudio(
-                                surahNum,
-                                fw.verseNumber,
-                                fw.token.wbwAudioIndex,
-                                settings.playbackSpeed
-                              );
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-1 transition hover:border-red-500"
-                          title="اضغط لسماع نطق هذه الكلمة فقط"
-                        >
-                          <Volume2 className="h-3 w-3 text-[#c81e1e] dark:text-[#f87171]" />
-                          <span className="quran-text text-base leading-none text-[#c81e1e] dark:text-[#f87171]">
-                            {fw.token.plain}
-                          </span>
-                        </button>
-                      ))}
+                      {wList.map((fw) => {
+                        const wordRules = extractPrimaryTajweedRulesForMistake(fw.tajweedToken);
+                        return (
+                          <button
+                            key={fw.globalIndex}
+                            type="button"
+                            onClick={() => {
+                              if (fw.token.wbwAudioIndex !== null) {
+                                playSingleWordAudio(
+                                  surahNum,
+                                  fw.verseNumber,
+                                  fw.token.wbwAudioIndex,
+                                  settings.playbackSpeed
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-1 transition hover:border-red-500"
+                            title="اضغط لسماع نطق هذه الكلمة فقط"
+                          >
+                            <Volume2 className="h-3 w-3 text-[#c81e1e] dark:text-[#f87171]" />
+                            <span className="quran-text text-base leading-none text-[#c81e1e] dark:text-[#f87171]">
+                              {fw.token.plain}
+                            </span>
+                            {wordRules[0] && (
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                                style={{ backgroundColor: wordRules[0].rule.cssColorVar }}
+                              >
+                                {wordRules[0].rule.nameArabic}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -1154,6 +1549,133 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                 افتح بطاقات المراجعة الآن ←
               </button>
             )}
+          </div>
+        )}
+
+        {/* EXACT TAJWEED MISTAKES REPORT (GROUPED BY SPECIFIC TAJWEED RULE!) */}
+        {groupedTajweedMistakes.length > 0 && (
+          <div className="mt-5 space-y-3.5 rounded-2xl border border-wird-gold/40 bg-wird-goldSoft/25 p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-wird-text">
+                  <Sparkles className="h-4 w-4 text-wird-gold" />
+                  <span>
+                    تقرير أخطاء وتنبيهات التجويد بالتحديد ({toArabicDigits(tajweedMistakes.length)} موضع •{' '}
+                    {toArabicDigits(groupedTajweedMistakes.length)} حكم)
+                  </span>
+                </h3>
+                <p className="mt-0.5 text-[11px] text-wird-muted">
+                  يعرض لك نوع حكم التجويد الدقيق في كل كلمة أخطأت فيها أو رُصد فيها تنبيه مساعد أثناء التسميع.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSaveTajweedMistakesToNotebook}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-3 py-2 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
+                >
+                  <NotebookPen className="h-3.5 w-3.5" />
+                  <span>حفظ أخطاء التجويد في دفتر الأخطاء</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyTajweedReport}
+                  className="inline-flex items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2.5 py-2 text-xs font-medium text-wird-muted hover:text-wird-text"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>نسخ</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {groupedTajweedMistakes.map((group) => (
+                <div
+                  key={group.ruleClass}
+                  className="rounded-xl border border-wird-border bg-wird-surface p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full"
+                        style={{ backgroundColor: group.cssColorVar }}
+                      />
+                      <span
+                        className="text-xs font-bold"
+                        style={{ color: group.cssColorVar }}
+                      >
+                        {group.ruleNameArabic}
+                      </span>
+                      <span className="rounded-full bg-wird-surfaceAlt px-2 py-0.5 text-[10px] font-semibold text-wird-muted">
+                        {toArabicDigits(group.items.length)}{' '}
+                        {group.items.length === 1 ? 'موضع' : 'مواضع'}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-wird-muted">
+                    {group.explanationArabic}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {group.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-wird-border bg-wird-bg px-2.5 py-1 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (item.wbwAudioIndex !== null) {
+                              playSingleWordAudio(
+                                surahNum,
+                                item.verseNumber,
+                                item.wbwAudioIndex,
+                                settings.playbackSpeed
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 hover:opacity-80"
+                          title="اضغط لسماع نطق هذه الكلمة"
+                        >
+                          <Volume2
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: item.cssColorVar }}
+                          />
+                          <span className="quran-text text-base leading-none text-wird-text">
+                            {item.wordPlain}
+                          </span>
+                        </button>
+                        <span className="text-[10px] text-wird-muted">
+                          (آية {toArabicDigits(item.verseNumber)})
+                        </span>
+                        <span className="rounded bg-wird-surfaceAlt px-1.5 py-0.5 text-[9px] text-wird-muted">
+                          {item.source === 'timing_assist'
+                            ? 'سرعة مد/غنة'
+                            : item.source === 'self_logged'
+                            ? 'مسجّل ذاتياً'
+                            : 'كلمة مغلوطة'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTajweedMistakes((prev) => prev.filter((x) => x.id !== item.id))
+                          }
+                          className="text-wird-muted hover:text-wird-danger"
+                          aria-label="إزالة من تقرير التجويد"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-wird-muted">
+              <strong>تنبيه أمانة:</strong> تحليل التجويد الآلي أداة مساعدة تقديرية لتنبيهك لمواضع الأحكام
+              الموثّقة وسرعة المدود والغُنن، ولا يُغني عن التلقي والمشافهة على معلم متقن لاعتماد صحة
+              التجويد.
+            </p>
           </div>
         )}
 

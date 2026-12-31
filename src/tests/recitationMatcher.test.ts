@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceRecitationCursor,
+  computeNewSpokenTokens,
   normalizeRecitationWord,
+  tokenizeArabicTranscript,
   wordsMatchForRecitation,
 } from '../services/recitationMatcher';
 
@@ -14,10 +16,12 @@ describe('Tarteel-Style Arabic Recitation Alignment Matcher', () => {
     expect(normalizeRecitationWord('هُدًى')).toBe('هدي');
   });
 
-  it('matches spoken Arabic words against Quranic words tolerantly without false skips', () => {
+  it('matches spoken Arabic words against Quranic words tolerantly (including Uthmani spelling differences)', () => {
     expect(wordsMatchForRecitation('الرحمان', 'الرحمن')).toBe(true);
     expect(wordsMatchForRecitation('ذالك', 'ذلك')).toBe(true);
     expect(wordsMatchForRecitation('تبارك', 'تبارك')).toBe(true);
+    expect(wordsMatchForRecitation('والليل', 'واليل')).toBe(true); // Doubled lam vs Uthmani single lam
+    expect(wordsMatchForRecitation('يتسالون', 'يتسايلون')).toBe(true);
     expect(wordsMatchForRecitation('الكتاب', 'الشمس')).toBe(false);
   });
 
@@ -44,8 +48,61 @@ describe('Tarteel-Style Arabic Recitation Alignment Matcher', () => {
     expect(step2.skippedIndices).toEqual([]);
   });
 
+  it('handles 2-to-1 split words ("يا أيها" -> "يايها") and 1-to-2 merged words ("مما" -> "من ما") without hanging', () => {
+    // 2-to-1: ASR outputs ["يا", "ايها"] while Uthmani token is "يايها"
+    const expected1 = ['يايها', 'المزمل', 'قم', 'اليل'];
+    const step1 = advanceRecitationCursor(expected1, 0, 'يا أيها المزمل قم الليل');
+    expect(step1.newCursor).toBe(4);
+    expect(step1.skippedIndices).toEqual([]);
+
+    // 1-to-2: ASR outputs "مما" while Uthmani tokens are ["من", "ما"]
+    const expected2 = ['ومما', 'رزقنهم', 'ينفقون'];
+    const step2 = advanceRecitationCursor(expected2, 0, 'ومما رزقناهم ينفقون');
+    expect(step2.newCursor).toBe(3);
+
+    const expected3 = ['من', 'ما', 'في', 'الارض'];
+    const step3 = advanceRecitationCursor(expected3, 0, 'مما في الارض');
+    expect(step3.newCursor).toBe(4);
+    expect(step3.skippedIndices).toEqual([]);
+  });
+
+  it('deduplicates cumulative/interim transcripts so repeated ayahs (e.g. كلا سيعلمون) NEVER falsely jump ahead', () => {
+    // Surah An-Naba 78:4-5: Ayah 4 = "كلا سيعلمون", Ayah 5 = "ثم كلا سيعلمون"
+    const expected = ['كلا', 'سيعلمون', 'ثم', 'كلا', 'سيعلمون'];
+    const verses = [4, 4, 5, 5, 5];
+
+    const t1 = tokenizeArabicTranscript('كلا سيعلمون');
+    const delta1 = computeNewSpokenTokens([], t1);
+    const step1 = advanceRecitationCursor(expected, 0, delta1, { verseNumbers: verses, isInterim: true });
+    expect(step1.newCursor).toBe(2); // Finished Ayah 4 cleanly
+
+    // Browser fires cumulative interim/final event again with the SAME transcript "كلا سيعلمون"
+    const t2 = tokenizeArabicTranscript('كلا سيعلمون');
+    const delta2 = computeNewSpokenTokens(t1, t2);
+    expect(delta2).toEqual([]); // Zero re-fed tokens!
+
+    const step2 = advanceRecitationCursor(expected, step1.newCursor, delta2, {
+      verseNumbers: verses,
+      isInterim: false,
+    });
+    expect(step2.newCursor).toBe(2); // Stays cleanly at start of Ayah 5 — NO FALSE JUMP!
+    expect(step2.skippedIndices).toEqual([]);
+  });
+
+  it('does NOT jump across an ayah boundary on a single noisy interim word', () => {
+    // Ayah 1: عم يتساءلون (0, 1); Ayah 2: عن النبا العظيم (2, 3, 4)
+    const expected = ['عم', 'يتسايلون', 'عن', 'النبا', 'العظيم'];
+    const verses = [1, 1, 2, 2, 2];
+
+    const step = advanceRecitationCursor(expected, 0, ['العظيم'], {
+      verseNumbers: verses,
+      isInterim: true,
+    });
+    expect(step.newCursor).toBe(0);
+    expect(step.skippedIndices).toEqual([]);
+  });
+
   it('marks skipped real words RED when the user forgets a word and continues', () => {
-    // User skips "الموت" (index 2) and recites "الذي خلق والحياه"
     const expected = ['الذي', 'خلق', 'الموت', 'والحياه', 'ليبلوكم'];
     const step = advanceRecitationCursor(expected, 0, 'الذي خلق والحياه ليبلوكم');
     expect(step.newCursor).toBe(5);
@@ -53,33 +110,30 @@ describe('Tarteel-Style Arabic Recitation Alignment Matcher', () => {
   });
 
   it('detects jumping to the NEXT ayah when confused on an ayah, marking the skipped ayah RED', () => {
-    // Surah An-Naba 78:1-5:
-    // Ayah 1: عم يتساءلون (0, 1)
-    // Ayah 2: عن النبا العظيم (2, 3, 4)
-    // Ayah 3: الذي هم فيه مختلفون (5, 6, 7, 8)
-    // Ayah 4: كلا سيعلمون (9, 10)
     const expected = [
-      'عم', 'يتساءلون',
+      'عم', 'يتسايلون',
       'عن', 'النبا', 'العظيم',
       'الذي', 'هم', 'فيه', 'مختلفون',
       'كلا', 'سيعلمون',
     ];
+    const verses = [1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4];
 
-    // User recites Ayah 1, gets confused and skips Ayah 2 & Ayah 3, and jumps directly to Ayah 4 "كلا سيعلمون"
-    const step1 = advanceRecitationCursor(expected, 0, 'عم يتساءلون');
+    const step1 = advanceRecitationCursor(expected, 0, 'عم يتساءلون', { verseNumbers: verses });
     expect(step1.newCursor).toBe(2);
     expect(step1.skippedIndices).toEqual([]);
 
-    const step2 = advanceRecitationCursor(expected, step1.newCursor, 'كلا سيعلمون');
+    const step2 = advanceRecitationCursor(expected, step1.newCursor, 'كلا سيعلمون', {
+      verseNumbers: verses,
+    });
     expect(step2.newCursor).toBe(11);
-    // Every word of Ayah 2 & Ayah 3 (indices 2..8) is marked RED!
     expect(step2.skippedIndices).toEqual([2, 3, 4, 5, 6, 7, 8]);
   });
 
-  it('does not jump ahead on unrelated spoken words', () => {
+  it('does not jump ahead on unrelated spoken words and flags stumble cleanly', () => {
     const expected = ['الحمد', 'لله', 'رب', 'العالمين'];
     const step = advanceRecitationCursor(expected, 0, 'السلام عليكم اختبار صوت');
     expect(step.newCursor).toBe(0);
     expect(step.skippedIndices).toEqual([]);
+    expect(step.stumbledAtCursor).toBe(true);
   });
 });
