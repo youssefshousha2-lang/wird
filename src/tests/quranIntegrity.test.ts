@@ -147,4 +147,20 @@ describe('Verified Tanzil Quran Text Integrity', () => {
     // 67:2 has standalone waqf mark at token 9 -> spoken words are 1..8, 10, 11, 12
     expect(computeWbwAudioIndices(uthmani.surahs[66].verses[1].text)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]);
   });
+
+  it('validates Sheikh Ahmed Mohamed Amer millisecond ayah timings for all 6,236 verses', () => {
+    const timingsPath = path.join(rootDir, 'public', 'data', 'ahmed-amer-timings.json');
+    const timings = JSON.parse(fs.readFileSync(timingsPath, 'utf8'));
+    expect(timings.surahs).toHaveLength(114);
+    let timedCount = 0;
+    for (let i = 0; i < 114; i++) {
+      expect(timings.surahs[i]).toHaveLength(meta.surahs[i].ayahCount);
+      for (const pair of timings.surahs[i] as Array<[number, number]>) {
+        expect(Array.isArray(pair)).toBe(true);
+        expect(pair[1]).toBeGreaterThan(pair[0]);
+        timedCount += 1;
+      }
+    }
+    expect(timedCount).toBe(6236);
+  });
 });

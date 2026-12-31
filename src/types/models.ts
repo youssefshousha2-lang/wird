@@ -302,10 +302,11 @@ export interface AudioReciter {
   nameArabic: string;
   styleArabic: string;
   bitrate: string;
-  granularity: 'ayah' | 'surah';
+  granularity: 'ayah' | 'timed_surah' | 'surah';
   sourceName: string;
   sourceUrl: string;
   baseUrl: string;
+  timingsPath?: string;
 }
 
 export interface BackupPayload {

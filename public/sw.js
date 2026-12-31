@@ -1,5 +1,5 @@
 /* WIRD (وِرد) Offline PWA Service Worker — iPhone, Android, iPad & Desktop */
-const CACHE_NAME = 'wird-pwa-v3';
+const CACHE_NAME = 'wird-pwa-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const CORE_ASSETS = [
   './data/quran-tajweed.json',
   './data/quran-tafsir-muyassar.json',
   './data/quran-search.json',
+  './data/ahmed-amer-timings.json',
 ];
 
 self.addEventListener('install', (event) => {

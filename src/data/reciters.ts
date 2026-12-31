@@ -2,19 +2,21 @@ import type { AudioReciter } from '../types/models';
 
 /**
  * Verified Quran Recitation Audio Sources:
+ *  - Sheikh Ahmed Mohamed Amer: Full 114 surahs via MP3Quran.net + official 6,236-ayah millisecond
+ *    timing table (`ahmed-amer-timings.json`) enabling exact ayah-by-ayah playback & repeat!
  *  - Ayah-by-ayah reciters via EveryAyah.com ({SSS}{AAA}.mp3)
- *  - Full-surah Murattal recitation of Sheikh Ahmed Mohamed Amer via MP3Quran.net ({SSS}.mp3)
  */
 export const VERIFIED_RECITERS: AudioReciter[] = [
   {
     id: 'ahmed_amer',
     nameArabic: 'الشيخ أحمد محمد عامر',
-    styleArabic: 'المصحف المرتل (حفص عن عاصم — تلاوة السورة كاملة)',
+    styleArabic: 'المصحف المرتل — حفص عن عاصم (آية بآية بتوقيت دقيق)',
     bitrate: '128 kbps',
-    granularity: 'surah',
+    granularity: 'timed_surah',
     sourceName: 'MP3Quran.net',
     sourceUrl: 'https://mp3quran.net',
     baseUrl: 'https://cdn.mp3quran.net/audio/ahmad-amer/r1',
+    timingsPath: './data/ahmed-amer-timings.json',
   },
   {
     id: 'husary',
@@ -69,7 +71,7 @@ export function buildVerseAudioUrl(
 ): string {
   const reciter = getReciterById(reciterId);
   const sss = String(surahNumber).padStart(3, '0');
-  if (reciter.granularity === 'surah') {
+  if (reciter.granularity === 'surah' || reciter.granularity === 'timed_surah') {
     return `${reciter.baseUrl}/${sss}.mp3`;
   }
   const aaa = String(verseNumber).padStart(3, '0');
