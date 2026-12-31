@@ -20,16 +20,16 @@
   --wird-amber: #a86b1d;
   --wird-amber-soft: #fbf2e1;
 
-  /* Tajweed color palette (Light Mode — balanced, calm & legible) */
-  --tj-ghunnah: #16794c;
-  --tj-idgham-ghunnah: #1c8557;
-  --tj-ikhafa: #b83268;
-  --tj-iqlab: #1f6fa8;
-  --tj-qalaqah: #225fb8;
-  --tj-madd-normal: #9e5f1e;
-  --tj-madd-long: #b84a2a;
-  --tj-madd-necessary: #962238;
-  --tj-silent: #8f9894;
+  /* Distinct, high-clarity Tajweed color palette (Light Mode — clearly separated per rule) */
+  --tj-ghunnah: #d95f02;
+  --tj-idgham-ghunnah: #0e8a42;
+  --tj-ikhafa: #d61f69;
+  --tj-iqlab: #0284c7;
+  --tj-qalaqah: #4f46e5;
+  --tj-madd-normal: #b45309;
+  --tj-madd-long: #9333ea;
+  --tj-madd-necessary: #c81e1e;
+  --tj-silent: #9aa3a0;
 }
 
 /* Calm, softened Dark Mode — muted forest-sage greens with zero neon glare */
@@ -51,16 +51,16 @@
   --wird-amber: #d49d4a;
   --wird-amber-soft: #2a2114;
 
-  /* Tajweed color palette (Dark Mode — softened pastel tones for night reading) */
-  --tj-ghunnah: #6cb88f;
-  --tj-idgham-ghunnah: #77c299;
-  --tj-ikhafa: #e07ca4;
-  --tj-iqlab: #6cb3e0;
-  --tj-qalaqah: #7ca7ec;
-  --tj-madd-normal: #d9a45f;
-  --tj-madd-long: #e38c6b;
-  --tj-madd-necessary: #e06b7f;
-  --tj-silent: #6c7a74;
+  /* Distinct, high-clarity Tajweed color palette (Dark Mode — clearly separated & eye-friendly) */
+  --tj-ghunnah: #fb923c;
+  --tj-idgham-ghunnah: #4ade80;
+  --tj-ikhafa: #f472b6;
+  --tj-iqlab: #38bdf8;
+  --tj-qalaqah: #818cf8;
+  --tj-madd-normal: #fbbf24;
+  --tj-madd-long: #c084fc;
+  --tj-madd-necessary: #f87171;
+  --tj-silent: #64748b;
 }
 
 /* Ensure calm, high-legibility muted sage for emerald text/icons in Dark Mode while keeping buttons deep & soft */
@@ -123,7 +123,7 @@ body {
   }
 }
 
-/* Tajweed semantic highlight classes */
+/* Tajweed semantic highlight classes — crisp, unmistakable & clearly separated */
 .tj-ghunnah {
   color: var(--tj-ghunnah);
 }
@@ -150,6 +150,23 @@ body {
 }
 .tj-silent {
   color: var(--tj-silent);
+  opacity: 0.72;
+}
+
+@keyframes wirdRevealWord {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.word-reveal-anim {
+  display: inline;
+  animation: wirdRevealWord 0.25s ease-out;
 }
 
 .ayah-end-mark {

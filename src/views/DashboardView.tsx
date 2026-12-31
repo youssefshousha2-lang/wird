@@ -15,6 +15,7 @@ import {
 import { useWird } from '../context/WirdContext';
 import { formatArabicDates, getVerse, toArabicDigits } from '../services/quranService';
 import { computeCardPriority, formatIntervalArabic, isCardDue } from '../services/srsEngine';
+import { QuranVerseText } from '../components/QuranVerseText';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 import type { CardType } from '../types/models';
 
@@ -382,7 +383,6 @@ export const DashboardView: React.FC = () => {
                 {weakCards.map((card) => {
                   const surahName = quranMeta?.surahs[card.surahNumber - 1]?.nameArabic ?? '';
                   const verse = quranUthmani ? getVerse(quranUthmani, card.surahNumber, card.verseNumber) : undefined;
-                  const snippet = verse ? verse.text.split(/\s+/).slice(0, 5).join(' ') + ' ...' : '';
                   return (
                     <li
                       key={card.id}
@@ -400,9 +400,16 @@ export const DashboardView: React.FC = () => {
                           أخطاء: {toArabicDigits(card.mistakeCount)}
                         </span>
                       </div>
-                      {snippet && (
+                      {verse && (
                         <p className="quran-text mt-1 truncate text-base leading-relaxed text-wird-text">
-                          {snippet}
+                          <QuranVerseText
+                            surahNumber={card.surahNumber}
+                            verseNumber={verse.number}
+                            plainText={verse.text}
+                            sliceMode="fragment"
+                            showEndMark={false}
+                          />{' '}
+                          ...
                         </p>
                       )}
                     </li>

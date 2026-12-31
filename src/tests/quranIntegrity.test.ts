@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { VERIFIED_MUTASHABIHAT_PAIRS } from '../data/mutashabihat';
+import { getSurahMushafPages } from '../services/quranService';
 import type { QuranMetaDataset, QuranUthmaniDataset } from '../types/models';
 
 const rootDir = path.resolve(__dirname, '..', '..');
@@ -76,13 +77,10 @@ describe('Verified Tanzil Quran Text Integrity', () => {
   });
 
   it('separates Bismillah properly for Al-Fatihah (ayah 1), At-Tawbah (none), and other surahs', () => {
-    // Al-Fatihah: ayah 1 IS Bismillah, no separate header bismillah
     expect(uthmani.surahs[0].bismillah).toBeNull();
     expect(uthmani.surahs[0].verses[0].text).toContain('بِسْمِ');
-    // Al-Baqarah: header bismillah present, ayah 1 is verbatim الٓمٓ
     expect(uthmani.surahs[1].bismillah).toBeTruthy();
     expect(uthmani.surahs[1].verses[0].text).toBe('الٓمٓ');
-    // At-Tawbah (9): no bismillah
     expect(uthmani.surahs[8].bismillah).toBeNull();
   });
 
@@ -114,5 +112,14 @@ describe('Verified Tanzil Quran Text Integrity', () => {
         expect(plain).not.toMatch(/[<>]/);
       }
     }
+  });
+
+  it('groups Surah Al-Mulk (67) into exact Madani Mushaf pages (562, 563, 564)', () => {
+    const pages = getSurahMushafPages(uthmani, 67);
+    expect(pages).toEqual([
+      { page: 562, surahNumber: 67, startVerse: 1, endVerse: 12, verseCount: 12 },
+      { page: 563, surahNumber: 67, startVerse: 13, endVerse: 26, verseCount: 14 },
+      { page: 564, surahNumber: 67, startVerse: 27, endVerse: 30, verseCount: 4 },
+    ]);
   });
 });

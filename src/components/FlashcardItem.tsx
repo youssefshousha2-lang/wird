@@ -12,10 +12,8 @@ import {
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import {
-  computeVerseWordDiff,
   getVerse,
   getVerseRange,
-  sliceVerbatimWords,
   toArabicDigits,
 } from '../services/quranService';
 import { formatIntervalArabic, previewNextIntervals } from '../services/srsEngine';
@@ -132,11 +130,6 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
     return getVerseRange(quranUthmani, card.surahNumber, card.verseNumber, end);
   }, [card.cardType, card.endVerseNumber, card.surahNumber, card.verseNumber, quranUthmani, surahMeta]);
 
-  const similarDiff = useMemo(() => {
-    if (card.cardType !== 'similar_verses' || !primaryVerse || !compareVerseObj) return null;
-    return computeVerseWordDiff(primaryVerse.text, compareVerseObj.text);
-  }, [card.cardType, compareVerseObj, primaryVerse]);
-
   const schedulePreview = useMemo(() => previewNextIntervals(card), [card]);
   const typeMeta = CARD_TYPE_META[card.cardType];
 
@@ -217,6 +210,7 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs text-wird-muted">
+          <TajweedControls compact />
           {positionLabel && <span className="font-medium text-wird-text">{positionLabel}</span>}
           <span className="hidden sm:inline">
             • الفاصل الحالي: {formatIntervalArabic(card.intervalDays)}
@@ -228,12 +222,18 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
       <div className="space-y-5 p-5 sm:p-7">
         <p className="text-xs font-medium text-wird-muted">{typeMeta.promptInstruction}</p>
 
-        {/* Prompt Surface (STRICT: Never exposes the target answer before Reveal!) */}
+        {/* Prompt Surface (STRICT: Never exposes the target answer before Reveal! Full Tajweed support on all prompts) */}
         <div className="rounded-2xl border border-wird-border bg-wird-bg/80 p-5 sm:p-7">
           {card.cardType === 'verse_beginning' && (
             <div className="text-center">
               <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                {sliceVerbatimWords(primaryVerse.text, 'beginning').prompt}
+                <QuranVerseText
+                  surahNumber={card.surahNumber}
+                  verseNumber={primaryVerse.number}
+                  plainText={primaryVerse.text}
+                  sliceMode="beginning"
+                  showEndMark={false}
+                />
                 <span className="mx-2 inline-block text-wird-gold">...</span>
               </p>
               <p className="mt-2 text-xs text-wird-muted">أكمل الآية كاملة من حفظك</p>
@@ -243,7 +243,13 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
           {card.cardType === 'continue_verse' && (
             <div className="text-center">
               <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                {sliceVerbatimWords(primaryVerse.text, 'fragment').prompt}
+                <QuranVerseText
+                  surahNumber={card.surahNumber}
+                  verseNumber={primaryVerse.number}
+                  plainText={primaryVerse.text}
+                  sliceMode="fragment"
+                  showEndMark={false}
+                />
                 <span className="mx-2 inline-block text-wird-gold">...</span>
               </p>
               <p className="mt-2 text-xs text-wird-muted">أكمل الجزء المتبقي من الآية</p>
@@ -256,8 +262,11 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
                 الآية {toArabicDigits(primaryVerse.number)}:
               </p>
               <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                {primaryVerse.text}
-                <span className="ayah-end-mark">﴿{toArabicDigits(primaryVerse.number)}﴾</span>
+                <QuranVerseText
+                  surahNumber={card.surahNumber}
+                  verseNumber={primaryVerse.number}
+                  plainText={primaryVerse.text}
+                />
               </p>
               <div className="gold-hairline mx-auto my-3 max-w-xs" />
               <p className="text-sm font-semibold text-wird-gold">
@@ -288,8 +297,15 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
                   <p className="mt-2 text-base font-bold text-wird-text">
                     سورة {surahMeta.nameArabic} — آية {toArabicDigits(card.verseNumber)}
                   </p>
-                  <p className="quran-text mt-2 text-lg text-wird-muted">
-                    {sliceVerbatimWords(primaryVerse.text, 'beginning').prompt} ...
+                  <p className="quran-text mt-2 text-lg text-wird-text">
+                    <QuranVerseText
+                      surahNumber={card.surahNumber}
+                      verseNumber={primaryVerse.number}
+                      plainText={primaryVerse.text}
+                      sliceMode="beginning"
+                      showEndMark={false}
+                    />{' '}
+                    <span className="text-wird-gold">...</span>
                   </p>
                 </div>
                 <div className="rounded-xl border border-wird-gold/40 bg-wird-surface p-4 text-center">
@@ -300,10 +316,21 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
                     سورة {compareSurahMeta?.nameArabic ?? ''} — آية{' '}
                     {toArabicDigits(card.compareVerseNumber ?? 1)}
                   </p>
-                  <p className="quran-text mt-2 text-lg text-wird-muted">
-                    {compareVerseObj
-                      ? `${sliceVerbatimWords(compareVerseObj.text, 'beginning').prompt} ...`
-                      : '...'}
+                  <p className="quran-text mt-2 text-lg text-wird-text">
+                    {compareVerseObj && card.compareSurahNumber ? (
+                      <>
+                        <QuranVerseText
+                          surahNumber={card.compareSurahNumber}
+                          verseNumber={compareVerseObj.number}
+                          plainText={compareVerseObj.text}
+                          sliceMode="beginning"
+                          showEndMark={false}
+                        />{' '}
+                        <span className="text-wird-gold">...</span>
+                      </>
+                    ) : (
+                      '...'
+                    )}
                   </p>
                 </div>
               </div>
@@ -322,8 +349,11 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
               <p className="mt-1 text-sm font-semibold text-wird-gold">
                 من الآية {toArabicDigits(card.verseNumber)} إلى الآية{' '}
                 {toArabicDigits(card.endVerseNumber ?? card.verseNumber)} (
-                {toArabicDigits(passageVerses.length)} آيات)
+                {toArabicDigits(passageVerses.length)} آيات • صفحة {toArabicDigits(primaryVerse.page)})
               </p>
+              {card.personalNote && (
+                <p className="mt-2 text-xs font-medium text-wird-text">{card.personalNote}</p>
+              )}
               <p className="mt-2 text-xs text-wird-muted">
                 أكمل تلاوة المقطع ثم اضغط «إظهار الإجابة» للتحقق من النص الموثّق.
               </p>
@@ -397,26 +427,20 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
                     ))}
                   </p>
                 </div>
-              ) : card.cardType === 'similar_verses' && compareVerseObj && similarDiff ? (
+              ) : card.cardType === 'similar_verses' && compareVerseObj && card.compareSurahNumber ? (
                 <div className="space-y-4">
                   <div className="rounded-xl border border-wird-border bg-wird-surface p-4">
                     <p className="mb-1.5 text-xs font-semibold text-wird-emerald">
                       سورة {surahMeta.nameArabic} — الآية {toArabicDigits(primaryVerse.number)}
                     </p>
                     <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                      {similarDiff.tokensA.map((tok, i) => (
-                        <span
-                          key={i}
-                          className={
-                            tok.isDifferent
-                              ? 'rounded bg-wird-goldSoft px-1 text-wird-emerald underline decoration-wird-gold decoration-2 underline-offset-8'
-                              : ''
-                          }
-                        >
-                          {tok.word}{' '}
-                        </span>
-                      ))}
-                      <span className="ayah-end-mark">﴿{toArabicDigits(primaryVerse.number)}﴾</span>
+                      <QuranVerseText
+                        surahNumber={card.surahNumber}
+                        verseNumber={primaryVerse.number}
+                        plainText={primaryVerse.text}
+                        diffAgainstText={compareVerseObj.text}
+                        diffHighlightClass="rounded bg-wird-goldSoft/80 px-1 underline decoration-wird-gold decoration-2 underline-offset-8"
+                      />
                     </p>
                   </div>
 
@@ -425,19 +449,13 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
                       سورة {compareSurahMeta?.nameArabic ?? ''} — الآية {toArabicDigits(compareVerseObj.number)}
                     </p>
                     <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                      {similarDiff.tokensB.map((tok, i) => (
-                        <span
-                          key={i}
-                          className={
-                            tok.isDifferent
-                              ? 'rounded bg-wird-amberSoft px-1 text-wird-amber underline decoration-wird-amber decoration-2 underline-offset-8'
-                              : ''
-                          }
-                        >
-                          {tok.word}{' '}
-                        </span>
-                      ))}
-                      <span className="ayah-end-mark">﴿{toArabicDigits(compareVerseObj.number)}﴾</span>
+                      <QuranVerseText
+                        surahNumber={card.compareSurahNumber}
+                        verseNumber={compareVerseObj.number}
+                        plainText={compareVerseObj.text}
+                        diffAgainstText={primaryVerse.text}
+                        diffHighlightClass="rounded bg-wird-amberSoft/80 px-1 underline decoration-wird-amber decoration-2 underline-offset-8"
+                      />
                     </p>
                   </div>
 

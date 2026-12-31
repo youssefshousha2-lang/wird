@@ -32,7 +32,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'flashcards', label: 'بطاقات الاسترجاع', shortLabel: 'البطاقات', icon: Layers },
   { id: 'library', label: 'المصحف والحفظ', shortLabel: 'المصحف', icon: BookOpen },
   { id: 'errors', label: 'دفتر الأخطاء', shortLabel: 'الأخطاء', icon: NotebookPen },
-  { id: 'audio', label: 'التلاوة والتسجيل', shortLabel: 'الصوتيات', icon: Headphones },
+  { id: 'audio', label: 'التلاوة والتسميع', shortLabel: 'التسميع', icon: Headphones },
   { id: 'progress', label: 'تقدّم الحفظ', shortLabel: 'التقدّم', icon: BarChart3 },
   { id: 'settings', label: 'الإعدادات والنسخ', shortLabel: 'الإعدادات', icon: Settings },
 ];

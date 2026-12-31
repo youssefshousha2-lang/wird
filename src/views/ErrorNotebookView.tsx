@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
-import { computeVerseWordDiff, getVerse, toArabicDigits } from '../services/quranService';
+import { getVerse, toArabicDigits } from '../services/quranService';
 import { VerseAudioMiniPlayer } from '../components/VerseAudioMiniPlayer';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { TajweedControls } from '../components/TajweedControls';
@@ -210,8 +210,11 @@ export const ErrorNotebookView: React.FC = () => {
                 {verse && (
                   <div className="rounded-xl border border-wird-emerald/30 bg-wird-emeraldSoft/35 p-4">
                     <p className="quran-text quran-size-large text-wird-text">
-                      {verse.text}
-                      <span className="ayah-end-mark">﴿{toArabicDigits(verse.number)}﴾</span>
+                      <QuranVerseText
+                        surahNumber={current.surahNumber}
+                        verseNumber={verse.number}
+                        plainText={verse.text}
+                      />
                     </p>
                   </div>
                 )}
@@ -222,8 +225,11 @@ export const ErrorNotebookView: React.FC = () => {
                       {toArabicDigits(cmpVerse.number)}
                     </p>
                     <p className="quran-text quran-size-normal text-wird-text">
-                      {cmpVerse.text}
-                      <span className="ayah-end-mark">﴿{toArabicDigits(cmpVerse.number)}﴾</span>
+                      <QuranVerseText
+                        surahNumber={current.compareSurahNumber}
+                        verseNumber={cmpVerse.number}
+                        plainText={cmpVerse.text}
+                      />
                     </p>
                   </div>
                 )}
@@ -313,7 +319,6 @@ export const ErrorNotebookView: React.FC = () => {
               note.compareSurahNumber && note.compareVerseNumber
                 ? getVerse(quranUthmani, note.compareSurahNumber, note.compareVerseNumber)
                 : null;
-            const diff = verse && cmpVerse ? computeVerseWordDiff(verse.text, cmpVerse.text) : null;
 
             return (
               <article
@@ -367,36 +372,32 @@ export const ErrorNotebookView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Verbatim Quranic Text */}
+                {/* Verbatim Quranic Text (with full Tajweed + Mutashabihat diff support) */}
                 {verse && (
                   <div className="mt-3 rounded-xl bg-wird-bg p-4">
-                    {diff && cmpVerse && cmpSurah ? (
+                    {cmpVerse && cmpSurah && note.compareSurahNumber ? (
                       <div className="space-y-3">
                         <p className="quran-text quran-size-normal text-wird-text">
-                          {diff.tokensA.map((t, i) => (
-                            <span
-                              key={i}
-                              className={t.isDifferent ? 'rounded bg-wird-goldSoft px-1 text-wird-emerald' : ''}
-                            >
-                              {t.word}{' '}
-                            </span>
-                          ))}
-                          <span className="ayah-end-mark">﴿{toArabicDigits(verse.number)}﴾</span>
+                          <QuranVerseText
+                            surahNumber={note.surahNumber}
+                            verseNumber={verse.number}
+                            plainText={verse.text}
+                            diffAgainstText={cmpVerse.text}
+                            diffHighlightClass="rounded bg-wird-goldSoft/80 px-1 underline decoration-wird-gold decoration-2 underline-offset-8"
+                          />
                         </p>
                         <div className="gold-hairline" />
                         <p className="text-[11px] font-semibold text-wird-gold">
                           المتشابه: سورة {cmpSurah.nameArabic} — الآية {toArabicDigits(cmpVerse.number)}
                         </p>
                         <p className="quran-text quran-size-normal text-wird-text">
-                          {diff.tokensB.map((t, i) => (
-                            <span
-                              key={i}
-                              className={t.isDifferent ? 'rounded bg-wird-amberSoft px-1 text-wird-amber' : ''}
-                            >
-                              {t.word}{' '}
-                            </span>
-                          ))}
-                          <span className="ayah-end-mark">﴿{toArabicDigits(cmpVerse.number)}﴾</span>
+                          <QuranVerseText
+                            surahNumber={note.compareSurahNumber}
+                            verseNumber={cmpVerse.number}
+                            plainText={cmpVerse.text}
+                            diffAgainstText={verse.text}
+                            diffHighlightClass="rounded bg-wird-amberSoft/80 px-1 underline decoration-wird-amber decoration-2 underline-offset-8"
+                          />
                         </p>
                       </div>
                     ) : (

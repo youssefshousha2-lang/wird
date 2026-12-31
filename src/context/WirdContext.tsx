@@ -46,6 +46,7 @@ export interface AudioNavigationTarget {
   surahNumber: number;
   startVerse: number;
   endVerse: number;
+  mode?: 'recite_test' | 'listen';
 }
 
 interface WirdContextValue {
@@ -63,7 +64,12 @@ interface WirdContextValue {
   libraryTarget: LibraryNavigationTarget | null;
   openInLibrary: (surahNumber: number, verseNumber?: number) => void;
   audioTarget: AudioNavigationTarget | null;
-  openInAudio: (surahNumber: number, startVerse: number, endVerse?: number) => void;
+  openInAudio: (
+    surahNumber: number,
+    startVerse: number,
+    endVerse?: number,
+    mode?: 'recite_test' | 'listen'
+  ) => void;
   flashcardFilterPreset: 'all' | 'due' | 'weak' | CardType;
   openFlashcardsWithFilter: (preset: 'all' | 'due' | 'weak' | CardType) => void;
 
@@ -130,6 +136,14 @@ interface WirdContextValue {
     cardType: CardType;
     personalNote?: string;
   }) => Promise<Flashcard>;
+  createPageFlashcardsBundle: (input: {
+    surahNumber: number;
+    pageNumber: number;
+    startVerse: number;
+    endVerse: number;
+    includeVerseCards: boolean;
+    markPageAsMemorized: boolean;
+  }) => Promise<Flashcard[]>;
 
   saveActiveSessionProgress: (progress: SavedSessionProgress | null) => Promise<void>;
   finishReviewSession: (session: ReviewSession) => Promise<void>;
@@ -243,11 +257,11 @@ export const WirdProvider: React.FC<{
     applyThemeToDocument(settings.theme);
   }, [settings.theme]);
 
-  // Lazily load verified Tajweed dataset when Tajweed Mode is enabled
+  // Prefetch verified Tajweed dataset in background right after boot so toggling Tajweed in any view/flashcard is instant!
   useEffect(() => {
-    if (!settings.tajweedMode || quranTajweed) return;
+    if (isLoading || quranTajweed) return;
     let cancelled = false;
-    setTajweedLoading(true);
+    if (settings.tajweedMode) setTajweedLoading(true);
     loadQuranTajweed()
       .then((data) => {
         if (!cancelled) setQuranTajweed(data);
@@ -261,21 +275,30 @@ export const WirdProvider: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [quranTajweed, settings.tajweedMode]);
+  }, [isLoading, quranTajweed, settings.tajweedMode]);
 
   const openInLibrary = useCallback((surahNumber: number, verseNumber?: number) => {
     setLibraryTarget({ surahNumber, verseNumber });
     setActiveView('library');
   }, []);
 
-  const openInAudio = useCallback((surahNumber: number, startVerse: number, endVerse?: number) => {
-    setAudioTarget({
-      surahNumber,
-      startVerse,
-      endVerse: endVerse ?? startVerse,
-    });
-    setActiveView('audio');
-  }, []);
+  const openInAudio = useCallback(
+    (
+      surahNumber: number,
+      startVerse: number,
+      endVerse?: number,
+      mode: 'recite_test' | 'listen' = 'listen'
+    ) => {
+      setAudioTarget({
+        surahNumber,
+        startVerse,
+        endVerse: endVerse ?? startVerse,
+        mode,
+      });
+      setActiveView('audio');
+    },
+    []
+  );
 
   const openFlashcardsWithFilter = useCallback((preset: 'all' | 'due' | 'weak' | CardType) => {
     setFlashcardFilterPreset(preset);
@@ -557,6 +580,95 @@ export const WirdProvider: React.FC<{
     [repository, touchSaved]
   );
 
+  const createPageFlashcardsBundle = useCallback(
+    async (input: {
+      surahNumber: number;
+      pageNumber: number;
+      startVerse: number;
+      endVerse: number;
+      includeVerseCards: boolean;
+      markPageAsMemorized: boolean;
+    }): Promise<Flashcard[]> => {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const surahName = quranMeta?.surahs[input.surahNumber - 1]?.nameArabic ?? '';
+
+      if (input.markPageAsMemorized) {
+        await upsertPassage({
+          surahNumber: input.surahNumber,
+          startVerse: input.startVerse,
+          endVerse: input.endVerse,
+          memorizationStatus: 'memorized',
+          confidenceLevel: 4,
+        });
+      }
+
+      const created: Flashcard[] = [];
+      const pageCardId = `fc-page-${input.pageNumber}-${input.surahNumber}-${input.startVerse}-${input.endVerse}`;
+      const existingMap = new Map(flashcards.map((c) => [c.id, c]));
+
+      const fullPageCard: Flashcard = existingMap.get(pageCardId) ?? {
+        id: pageCardId,
+        surahNumber: input.surahNumber,
+        verseNumber: input.startVerse,
+        endVerseNumber: input.endVerse,
+        cardType: 'full_passage',
+        difficulty: 3,
+        easeFactor: 2.2,
+        intervalDays: 0,
+        streak: 0,
+        nextReviewAt: nowIso,
+        lastReviewedAt: null,
+        reviewCount: 0,
+        mistakeCount: 0,
+        personalNote: `تسميع صفحة ${input.pageNumber} من المصحف — سورة ${surahName} (الآيات ${input.startVerse} إلى ${input.endVerse})`,
+      };
+      created.push(fullPageCard);
+
+      if (input.includeVerseCards) {
+        const types: CardType[] = ['verse_beginning', 'continue_verse', 'next_verse', 'random_recall'];
+        const len = input.endVerse - input.startVerse + 1;
+        const step = len <= 8 ? 1 : 2;
+        let cursor = 0;
+        for (let v = input.startVerse; v <= input.endVerse; v += step) {
+          let cardType = types[cursor % types.length];
+          if (cardType === 'next_verse' && v >= input.endVerse) {
+            cardType = 'verse_beginning';
+          }
+          const cid = `fc-page-${input.pageNumber}-${input.surahNumber}-${v}-${cardType}`;
+          const existing = existingMap.get(cid);
+          created.push(
+            existing ?? {
+              id: cid,
+              surahNumber: input.surahNumber,
+              verseNumber: v,
+              cardType,
+              difficulty: 3,
+              easeFactor: 2.2,
+              intervalDays: 0,
+              streak: 0,
+              nextReviewAt: nowIso,
+              lastReviewedAt: null,
+              reviewCount: 0,
+              mistakeCount: 0,
+              personalNote: `صفحة ${input.pageNumber} — سورة ${surahName}`,
+            }
+          );
+          cursor += 1;
+        }
+      }
+
+      await repository.saveFlashcardsBulk(created);
+      setFlashcards((prev) => {
+        const createdIds = new Set(created.map((c) => c.id));
+        return [...created, ...prev.filter((c) => !createdIds.has(c.id))];
+      });
+      touchSaved();
+      return created;
+    },
+    [flashcards, quranMeta, repository, touchSaved, upsertPassage]
+  );
+
   const saveActiveSessionProgress = useCallback(
     async (progress: SavedSessionProgress | null) => {
       await repository.saveActiveSession(progress);
@@ -820,6 +932,7 @@ export const WirdProvider: React.FC<{
     updateFlashcardNote,
     manualRescheduleCard,
     createCustomFlashcard,
+    createPageFlashcardsBundle,
     saveActiveSessionProgress,
     finishReviewSession,
     addOrIncrementErrorNote,

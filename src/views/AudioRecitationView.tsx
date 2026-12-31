@@ -23,6 +23,7 @@ import {
 import { getVerseRange, toArabicDigits } from '../services/quranService';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { TajweedControls } from '../components/TajweedControls';
+import { TarteelRecitationPanel } from '../components/TarteelRecitationPanel';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 
 const SPEEDS = [0.75, 1, 1.25];
@@ -38,9 +39,12 @@ function formatAudioClock(sec: number): string {
 export const AudioRecitationView: React.FC = () => {
   const { quranMeta, quranUthmani, settings, updateSettings, audioTarget } = useWird();
 
+  const [studioMode, setStudioMode] = useState<'recite_test' | 'listen'>(
+    audioTarget?.mode ?? 'recite_test'
+  );
   const [surahNum, setSurahNum] = useState(audioTarget?.surahNumber ?? 67);
   const [startVerse, setStartVerse] = useState(audioTarget?.startVerse ?? 1);
-  const [endVerse, setEndVerse] = useState(audioTarget?.endVerse ?? 10);
+  const [endVerse, setEndVerse] = useState(audioTarget?.endVerse ?? 12);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeVerse, setActiveVerse] = useState(startVerse);
@@ -70,6 +74,9 @@ export const AudioRecitationView: React.FC = () => {
       setStartVerse(audioTarget.startVerse);
       setEndVerse(audioTarget.endVerse);
       setActiveVerse(audioTarget.startVerse);
+      if (audioTarget.mode) {
+        setStudioMode(audioTarget.mode);
+      }
     }
   }, [audioTarget]);
 
@@ -286,13 +293,58 @@ export const AudioRecitationView: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-wird-text">التلاوة الصوتية والتسجيل الشخصي</h1>
+          <h1 className="text-2xl font-bold text-wird-text">التلاوة والتسميع التفاعلي</h1>
           <p className="mt-0.5 text-xs text-wird-muted">
-            استمع لتلاوات موثّقة مع تكرار الآيات والمقاطع، وسجّل تلاوتك للمراجعة الذاتية قبل الاسترجاع أو بعده
+            اختبر حفظك على صفحة مصحف فارغة تمتلئ تلقائياً مع تلاوتك، أو استمع للتلاوات الموثّقة مع التكرار
           </p>
         </div>
-        <TajweedControls />
+
+        {/* Mode Switcher: Blank-Page Tarteel Test vs Audio Listening Studio */}
+        <div className="inline-flex rounded-xl border border-wird-border bg-wird-surface p-1 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => {
+              stopPlayback();
+              setStudioMode('recite_test');
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+              studioMode === 'recite_test'
+                ? 'bg-wird-emerald text-white shadow-sm'
+                : 'text-wird-muted hover:text-wird-text'
+            }`}
+          >
+            <Mic className="h-3.5 w-3.5" />
+            <span>اختبر نفسك (صفحة فارغة)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode('listen')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+              studioMode === 'listen'
+                ? 'bg-wird-emerald text-white shadow-sm'
+                : 'text-wird-muted hover:text-wird-text'
+            }`}
+          >
+            <Headphones className="h-3.5 w-3.5" />
+            <span>الاستماع والتكرار</span>
+          </button>
+        </div>
       </div>
+
+      {studioMode === 'recite_test' ? (
+        <>
+          <TarteelRecitationPanel
+            initialSurahNumber={surahNum}
+            initialStartVerse={startVerse}
+            initialEndVerse={endVerse}
+          />
+          <QuranAttributionBadge />
+        </>
+      ) : (
+        <>
+          <div className="flex justify-end">
+            <TajweedControls />
+          </div>
 
       {/* Controls Card */}
       <section className="wird-card space-y-5 p-5 sm:p-6">
@@ -641,6 +693,8 @@ export const AudioRecitationView: React.FC = () => {
       </section>
 
       <QuranAttributionBadge />
+        </>
+      )}
     </div>
   );
 };

@@ -18,6 +18,7 @@ import { FlashcardItem } from '../components/FlashcardItem';
 import { VerseAudioMiniPlayer } from '../components/VerseAudioMiniPlayer';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { TajweedControls } from '../components/TajweedControls';
+import { TarteelRecitationPanel } from '../components/TarteelRecitationPanel';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 import type {
   RecallRating,
@@ -79,6 +80,7 @@ export const DailySessionView: React.FC = () => {
   const [sessionState, setSessionState] = useState<SavedSessionProgress | null>(activeSession);
   const [timerRunning, setTimerRunning] = useState<boolean>(Boolean(activeSession));
   const [completedSummary, setCompletedSummary] = useState<ReviewSession | null>(null);
+  const [recitationMode, setRecitationMode] = useState<'blank_test' | 'read'>('blank_test');
 
   // Sync restored active session from context if loaded asynchronously
   useEffect(() => {
@@ -649,42 +651,80 @@ export const DailySessionView: React.FC = () => {
                 </h2>
               )}
             </div>
-            <TajweedControls />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-wird-border bg-wird-surfaceAlt p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setRecitationMode('blank_test')}
+                  className={`rounded-lg px-3 py-1.5 transition ${
+                    recitationMode === 'blank_test'
+                      ? 'bg-wird-emerald text-white'
+                      : 'text-wird-muted hover:text-wird-text'
+                  }`}
+                >
+                  تسميع (صفحة فارغة)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecitationMode('read')}
+                  className={`rounded-lg px-3 py-1.5 transition ${
+                    recitationMode === 'read'
+                      ? 'bg-wird-emerald text-white'
+                      : 'text-wird-muted hover:text-wird-text'
+                  }`}
+                >
+                  قراءة من المصحف
+                </button>
+              </div>
+              <TajweedControls />
+            </div>
           </div>
 
-          {sessionState.recitationPassage && (
-            <VerseAudioMiniPlayer
-              surahNumber={sessionState.recitationPassage.surahNumber}
-              startVerse={sessionState.recitationPassage.startVerse}
-              endVerse={sessionState.recitationPassage.endVerse}
-              label="الاستماع لتلاوة المقطع كاملاً"
+          {recitationMode === 'blank_test' && sessionState.recitationPassage ? (
+            <TarteelRecitationPanel
+              initialSurahNumber={sessionState.recitationPassage.surahNumber}
+              initialStartVerse={sessionState.recitationPassage.startVerse}
+              initialEndVerse={sessionState.recitationPassage.endVerse}
+              lockSelection
+              onPassageCompleted={() => completeSessionNow(sessionState, true)}
             />
-          )}
-
-          {recitationVerses.length > 0 ? (
-            <div className="rounded-2xl border border-wird-border bg-wird-bg p-5 sm:p-7">
-              {recitationSurahMeta?.bismillah && sessionState.recitationPassage?.startVerse === 1 && (
-                <p className="quran-text mb-5 text-center text-2xl text-wird-emerald">
-                  {recitationSurahMeta.bismillah}
-                </p>
-              )}
-              <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                {recitationVerses.map((v) => (
-                  <React.Fragment key={v.number}>
-                    <QuranVerseText
-                      surahNumber={sessionState.recitationPassage!.surahNumber}
-                      verseNumber={v.number}
-                      plainText={v.text}
-                    />{' '}
-                  </React.Fragment>
-                ))}
-              </p>
-            </div>
           ) : (
-            <div className="rounded-xl bg-wird-surfaceAlt p-6 text-center text-xs text-wird-muted">
-              <AlertTriangle className="mx-auto mb-2 h-6 w-6 text-wird-amber" />
-              لا يوجد مقطع محدد للتلاوة المتصلة حالياً.
-            </div>
+            <>
+              {sessionState.recitationPassage && (
+                <VerseAudioMiniPlayer
+                  surahNumber={sessionState.recitationPassage.surahNumber}
+                  startVerse={sessionState.recitationPassage.startVerse}
+                  endVerse={sessionState.recitationPassage.endVerse}
+                  label="الاستماع لتلاوة المقطع كاملاً"
+                />
+              )}
+
+              {recitationVerses.length > 0 ? (
+                <div className="rounded-2xl border border-wird-border bg-wird-bg p-5 sm:p-7">
+                  {recitationSurahMeta?.bismillah && sessionState.recitationPassage?.startVerse === 1 && (
+                    <p className="quran-text mb-5 text-center text-2xl text-wird-emerald">
+                      {recitationSurahMeta.bismillah}
+                    </p>
+                  )}
+                  <p className={`quran-text ${fontSizeClass} text-wird-text`}>
+                    {recitationVerses.map((v) => (
+                      <React.Fragment key={v.number}>
+                        <QuranVerseText
+                          surahNumber={sessionState.recitationPassage!.surahNumber}
+                          verseNumber={v.number}
+                          plainText={v.text}
+                        />{' '}
+                      </React.Fragment>
+                    ))}
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-wird-surfaceAlt p-6 text-center text-xs text-wird-muted">
+                  <AlertTriangle className="mx-auto mb-2 h-6 w-6 text-wird-amber" />
+                  لا يوجد مقطع محدد للتلاوة المتصلة حالياً.
+                </div>
+              )}
+            </>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-wird-border pt-4">

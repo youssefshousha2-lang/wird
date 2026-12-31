@@ -98,6 +98,44 @@ export function getVerseRange(
   return surah.verses.slice(start - 1, end);
 }
 
+export interface SurahPageSlice {
+  page: number;
+  surahNumber: number;
+  startVerse: number;
+  endVerse: number;
+  verseCount: number;
+}
+
+/**
+ * Groups a surah's verses into exact Madani Mushaf pages (1..604).
+ * Example: Surah Al-Mulk (67) -> Page 562 (1-12), Page 563 (13-26), Page 564 (27-30).
+ */
+export function getSurahMushafPages(
+  dataset: QuranUthmaniDataset,
+  surahNumber: number
+): SurahPageSlice[] {
+  const surah = dataset.surahs[surahNumber - 1];
+  if (!surah) return [];
+
+  const slices: SurahPageSlice[] = [];
+  for (const v of surah.verses) {
+    const last = slices[slices.length - 1];
+    if (last && last.page === v.page) {
+      last.endVerse = v.number;
+      last.verseCount += 1;
+    } else {
+      slices.push({
+        page: v.page,
+        surahNumber,
+        startVerse: v.number,
+        endVerse: v.number,
+        verseCount: 1,
+      });
+    }
+  }
+  return slices;
+}
+
 export function getJuzForSurah(meta: QuranMetaDataset, surahNumber: number): JuzRange[] {
   const surah = getSurahMeta(meta, surahNumber);
   if (!surah) return [];

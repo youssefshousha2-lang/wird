@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
+  FileText,
   Layers,
   Plus,
   SlidersHorizontal,
@@ -9,12 +10,13 @@ import {
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import { CARD_TYPE_META, FlashcardItem } from '../components/FlashcardItem';
+import { TajweedControls } from '../components/TajweedControls';
 import {
   computeCardPriority,
   formatIntervalArabic,
   isCardDue,
 } from '../services/srsEngine';
-import { toArabicDigits } from '../services/quranService';
+import { getSurahMushafPages, toArabicDigits } from '../services/quranService';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 import type { CardType, RecallRating } from '../types/models';
 
@@ -23,6 +25,7 @@ type FilterMode = 'due' | 'all' | 'weak' | CardType;
 export const FlashcardsView: React.FC = () => {
   const {
     quranMeta,
+    quranUthmani,
     passages,
     flashcards,
     errorNotes,
@@ -30,6 +33,7 @@ export const FlashcardsView: React.FC = () => {
     rateFlashcard,
     manualRescheduleCard,
     createCustomFlashcard,
+    createPageFlashcardsBundle,
     setActiveView,
   } = useWird();
 
@@ -39,15 +43,30 @@ export const FlashcardsView: React.FC = () => {
   const [lastFeedback, setLastFeedback] = useState<string | null>(null);
   const [requeueIds, setRequeueIds] = useState<string[]>([]);
 
-  // Custom flashcard modal state
+  // Custom flashcard modal state (supports both Mushaf Page mode & custom verse mode)
   const [createOpen, setCreateOpen] = useState(false);
-  const [newSurah, setNewSurah] = useState(1);
+  const [createMode, setCreateMode] = useState<'page' | 'verse'>('page');
+  const [newSurah, setNewSurah] = useState(67); // Default to Surah Al-Mulk for easy page selection
+  const [selectedPageNum, setSelectedPageNum] = useState<number>(562);
+  const [pageIncludeVerseCards, setPageIncludeVerseCards] = useState(true);
+  const [pageMarkMemorized, setPageMarkMemorized] = useState(true);
   const [newVerse, setNewVerse] = useState(1);
   const [newEndVerse, setNewEndVerse] = useState(5);
   const [newCompareSurah, setNewCompareSurah] = useState(2);
   const [newCompareVerse, setNewCompareVerse] = useState(1);
   const [newType, setNewType] = useState<CardType>('verse_beginning');
   const [newNote, setNewNote] = useState('');
+
+  const availableSurahPages = useMemo(() => {
+    if (!quranUthmani) return [];
+    return getSurahMushafPages(quranUthmani, newSurah);
+  }, [newSurah, quranUthmani]);
+
+  useEffect(() => {
+    if (availableSurahPages.length > 0 && !availableSurahPages.some((p) => p.page === selectedPageNum)) {
+      setSelectedPageNum(availableSurahPages[0].page);
+    }
+  }, [availableSurahPages, selectedPageNum]);
 
   useEffect(() => {
     setFilter(flashcardFilterPreset);
@@ -93,6 +112,27 @@ export const FlashcardsView: React.FC = () => {
   const handleCreateCustom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quranMeta) return;
+
+    if (createMode === 'page') {
+      const pageSlice = availableSurahPages.find((p) => p.page === selectedPageNum) ?? availableSurahPages[0];
+      if (!pageSlice) return;
+      const created = await createPageFlashcardsBundle({
+        surahNumber: newSurah,
+        pageNumber: pageSlice.page,
+        startVerse: pageSlice.startVerse,
+        endVerse: pageSlice.endVerse,
+        includeVerseCards: pageIncludeVerseCards,
+        markPageAsMemorized: pageMarkMemorized,
+      });
+      setCreateOpen(false);
+      setFilter('full_passage');
+      setCardIndex(0);
+      setLastFeedback(
+        `تم إنشاء ${toArabicDigits(created.length)} بطاقة لصفحة ${toArabicDigits(pageSlice.page)} من سورة ${quranMeta.surahs[newSurah - 1]?.nameArabic ?? ''} (آية ${toArabicDigits(pageSlice.startVerse)}–${toArabicDigits(pageSlice.endVerse)}).`
+      );
+      return;
+    }
+
     const sMeta = quranMeta.surahs[newSurah - 1];
     const maxV = sMeta?.ayahCount ?? 1;
     const v = Math.max(1, Math.min(maxV, newVerse));
@@ -135,6 +175,7 @@ export const FlashcardsView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <TajweedControls />
           <div className="inline-flex rounded-xl border border-wird-border bg-wird-surface p-1 text-xs font-medium">
             <button
               type="button"
@@ -158,11 +199,14 @@ export const FlashcardsView: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setCreateMode('page');
+              setCreateOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-wird-emerald/40 bg-wird-emeraldSoft/60 px-3.5 py-2 text-xs font-semibold text-wird-emerald transition hover:bg-wird-emerald hover:text-white"
           >
             <Plus className="h-4 w-4" />
-            <span>بطاقة مخصصة</span>
+            <span>بطاقة صفحة / مخصصة</span>
           </button>
         </div>
       </div>
@@ -337,16 +381,16 @@ export const FlashcardsView: React.FC = () => {
         </section>
       )}
 
-      {/* Create Custom Flashcard Modal */}
+      {/* Create Custom / Mushaf Page Flashcard Modal */}
       {createOpen && quranMeta && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <form onSubmit={handleCreateCustom} className="wird-card w-full max-w-md space-y-4 p-6">
+          <form onSubmit={handleCreateCustom} className="wird-card max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto p-6">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-wird-text">إنشاء بطاقة استرجاع مخصصة</h3>
+              <h3 className="text-base font-bold text-wird-text">إنشاء فلاش كارد (لصفحة محفوظة أو آية)</h3>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
@@ -356,107 +400,189 @@ export const FlashcardsView: React.FC = () => {
               </button>
             </div>
 
-            <label className="block text-xs">
-              <span className="mb-1 block font-medium text-wird-muted">نمط البطاقة</span>
-              <select
-                value={newType}
-                onChange={(e) => setNewType(e.target.value as CardType)}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+            {/* Mode Switcher: Mushaf Page vs Custom Verse */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-wird-border bg-wird-surfaceAlt/60 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setCreateMode('page')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
+                  createMode === 'page' ? 'bg-wird-emerald text-white' : 'text-wird-muted hover:text-wird-text'
+                }`}
               >
-                {Object.entries(CARD_TYPE_META).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs">
-                <span className="mb-1 block font-medium text-wird-muted">السورة</span>
-                <select
-                  value={newSurah}
-                  onChange={(e) => {
-                    setNewSurah(Number(e.target.value));
-                    setNewVerse(1);
-                  }}
-                  className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
-                >
-                  {quranMeta.surahs.map((s) => (
-                    <option key={s.number} value={s.number}>
-                      {toArabicDigits(s.number)}. {s.nameArabic}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="text-xs">
-                <span className="mb-1 block font-medium text-wird-muted">رقم الآية</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={quranMeta.surahs[newSurah - 1]?.ayahCount ?? 286}
-                  value={newVerse}
-                  onChange={(e) => setNewVerse(Number(e.target.value))}
-                  className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
-                />
-              </label>
+                <FileText className="h-3.5 w-3.5" />
+                <span>صفحة من المصحف</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateMode('verse')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
+                  createMode === 'verse' ? 'bg-wird-emerald text-white' : 'text-wird-muted hover:text-wird-text'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>آية أو نطاق مخصص</span>
+              </button>
             </div>
 
-            {newType === 'full_passage' && (
-              <label className="block text-xs">
-                <span className="mb-1 block font-medium text-wird-muted">إلى الآية رقم</span>
-                <input
-                  type="number"
-                  min={newVerse}
-                  max={quranMeta.surahs[newSurah - 1]?.ayahCount ?? 286}
-                  value={newEndVerse}
-                  onChange={(e) => setNewEndVerse(Number(e.target.value))}
-                  className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
-                />
-              </label>
-            )}
-
-            {newType === 'similar_verses' && (
-              <div className="grid grid-cols-2 gap-3 rounded-xl bg-wird-surfaceAlt/50 p-3">
-                <label className="text-xs">
-                  <span className="mb-1 block font-medium text-wird-muted">السورة المقابلة</span>
+            {createMode === 'page' ? (
+              <div className="space-y-3.5">
+                <label className="block text-xs">
+                  <span className="mb-1 block font-medium text-wird-muted">اختر السورة (مثال: سورة الملك)</span>
                   <select
-                    value={newCompareSurah}
-                    onChange={(e) => setNewCompareSurah(Number(e.target.value))}
-                    className="w-full rounded-lg border border-wird-border bg-wird-surface px-2 py-1.5 text-xs text-wird-text"
+                    value={newSurah}
+                    onChange={(e) => setNewSurah(Number(e.target.value))}
+                    className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
                   >
                     {quranMeta.surahs.map((s) => (
                       <option key={s.number} value={s.number}>
-                        {toArabicDigits(s.number)}. {s.nameArabic}
+                        {toArabicDigits(s.number)}. سورة {s.nameArabic}
                       </option>
                     ))}
                   </select>
                 </label>
-                <label className="text-xs">
-                  <span className="mb-1 block font-medium text-wird-muted">رقم الآية المقابلة</span>
+
+                <label className="block text-xs">
+                  <span className="mb-1 block font-medium text-wird-muted">اختر الصفحة المحفوظة في المصحف</span>
+                  <select
+                    value={selectedPageNum}
+                    onChange={(e) => setSelectedPageNum(Number(e.target.value))}
+                    className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                  >
+                    {availableSurahPages.map((pg) => (
+                      <option key={pg.page} value={pg.page}>
+                        صفحة {toArabicDigits(pg.page)} — الآيات {toArabicDigits(pg.startVerse)} إلى{' '}
+                        {toArabicDigits(pg.endVerse)} ({toArabicDigits(pg.verseCount)} آية)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="space-y-2 rounded-xl border border-wird-border bg-wird-surfaceAlt/50 p-3 text-xs">
+                  <label className="flex cursor-pointer items-center gap-2 text-wird-text">
+                    <input
+                      type="checkbox"
+                      checked={pageIncludeVerseCards}
+                      onChange={(e) => setPageIncludeVerseCards(e.target.checked)}
+                      className="h-4 w-4 accent-wird-emerald"
+                    />
+                    <span>إنشاء بطاقات متنوعة لآيات الصفحة (بداية / إكمال / الآية التالية) بجانب بطاقة تسميع الصفحة كاملة</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-wird-text">
+                    <input
+                      type="checkbox"
+                      checked={pageMarkMemorized}
+                      onChange={(e) => setPageMarkMemorized(e.target.checked)}
+                      className="h-4 w-4 accent-wird-emerald"
+                    />
+                    <span>تسجيل هذه الصفحة كمحفوظة تلقائياً في سجل الحفظ</span>
+                  </label>
+                </div>
+              </div>
+            ) : (
+              <>
+                <label className="block text-xs">
+                  <span className="mb-1 block font-medium text-wird-muted">نمط البطاقة</span>
+                  <select
+                    value={newType}
+                    onChange={(e) => setNewType(e.target.value as CardType)}
+                    className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                  >
+                    {Object.entries(CARD_TYPE_META).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-xs">
+                    <span className="mb-1 block font-medium text-wird-muted">السورة</span>
+                    <select
+                      value={newSurah}
+                      onChange={(e) => {
+                        setNewSurah(Number(e.target.value));
+                        setNewVerse(1);
+                      }}
+                      className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                    >
+                      {quranMeta.surahs.map((s) => (
+                        <option key={s.number} value={s.number}>
+                          {toArabicDigits(s.number)}. {s.nameArabic}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="text-xs">
+                    <span className="mb-1 block font-medium text-wird-muted">رقم الآية</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={quranMeta.surahs[newSurah - 1]?.ayahCount ?? 286}
+                      value={newVerse}
+                      onChange={(e) => setNewVerse(Number(e.target.value))}
+                      className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                    />
+                  </label>
+                </div>
+
+                {newType === 'full_passage' && (
+                  <label className="block text-xs">
+                    <span className="mb-1 block font-medium text-wird-muted">إلى الآية رقم</span>
+                    <input
+                      type="number"
+                      min={newVerse}
+                      max={quranMeta.surahs[newSurah - 1]?.ayahCount ?? 286}
+                      value={newEndVerse}
+                      onChange={(e) => setNewEndVerse(Number(e.target.value))}
+                      className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                    />
+                  </label>
+                )}
+
+                {newType === 'similar_verses' && (
+                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-wird-surfaceAlt/50 p-3">
+                    <label className="text-xs">
+                      <span className="mb-1 block font-medium text-wird-muted">السورة المقابلة</span>
+                      <select
+                        value={newCompareSurah}
+                        onChange={(e) => setNewCompareSurah(Number(e.target.value))}
+                        className="w-full rounded-lg border border-wird-border bg-wird-surface px-2 py-1.5 text-xs text-wird-text"
+                      >
+                        {quranMeta.surahs.map((s) => (
+                          <option key={s.number} value={s.number}>
+                            {toArabicDigits(s.number)}. {s.nameArabic}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-xs">
+                      <span className="mb-1 block font-medium text-wird-muted">رقم الآية المقابلة</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={quranMeta.surahs[newCompareSurah - 1]?.ayahCount ?? 286}
+                        value={newCompareVerse}
+                        onChange={(e) => setNewCompareVerse(Number(e.target.value))}
+                        className="w-full rounded-lg border border-wird-border bg-wird-surface px-2 py-1.5 text-xs text-wird-text"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <label className="block text-xs">
+                  <span className="mb-1 block font-medium text-wird-muted">ملاحظة شخصية (اختياري)</span>
                   <input
-                    type="number"
-                    min={1}
-                    max={quranMeta.surahs[newCompareSurah - 1]?.ayahCount ?? 286}
-                    value={newCompareVerse}
-                    onChange={(e) => setNewCompareVerse(Number(e.target.value))}
-                    className="w-full rounded-lg border border-wird-border bg-wird-surface px-2 py-1.5 text-xs text-wird-text"
+                    type="text"
+                    value={newNote}
+                    onChange={(e) => setNewNote(e.target.value)}
+                    placeholder="ضابط أو تنبيه مختصر..."
+                    className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
                   />
                 </label>
-              </div>
+              </>
             )}
-
-            <label className="block text-xs">
-              <span className="mb-1 block font-medium text-wird-muted">ملاحظة شخصية (اختياري)</span>
-              <input
-                type="text"
-                value={newNote}
-                onChange={(e) => setNewNote(e.target.value)}
-                placeholder="ضابط أو تنبيه مختصر..."
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
-              />
-            </label>
 
             <div className="flex justify-end gap-2 pt-1">
               <button
@@ -470,7 +596,7 @@ export const FlashcardsView: React.FC = () => {
                 type="submit"
                 className="rounded-xl bg-wird-emerald px-5 py-2 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
               >
-                إنشاء البطاقة
+                {createMode === 'page' ? 'إنشاء فلاش كاردز الصفحة' : 'إنشاء البطاقة'}
               </button>
             </div>
           </form>

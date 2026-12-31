@@ -4,8 +4,10 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  FileText,
   Headphones,
   Layers,
+  Mic,
   NotebookPen,
   Plus,
   Search,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import {
+  getSurahMushafPages,
   loadQuranSearchIndex,
   searchQuranVerses,
   toArabicDigits,
@@ -47,7 +50,9 @@ export const QuranLibraryView: React.FC = () => {
     toggleBookmark,
     addOrIncrementErrorNote,
     createCustomFlashcard,
+    createPageFlashcardsBundle,
     openInAudio,
+    openFlashcardsWithFilter,
   } = useWird();
 
   const [selectedSurahNum, setSelectedSurahNum] = useState<number>(libraryTarget?.surahNumber ?? 1);
@@ -148,6 +153,11 @@ export const QuranLibraryView: React.FC = () => {
     if (!surahMeta) return null;
     return computeSurahMastery(surahMeta.number, surahMeta.ayahCount, passages, flashcards);
   }, [flashcards, passages, surahMeta]);
+
+  const surahPages = useMemo(() => {
+    if (!quranUthmani || !surahMeta) return [];
+    return getSurahMushafPages(quranUthmani, surahMeta.number);
+  }, [quranUthmani, surahMeta]);
 
   const surahStatusMap = useMemo(() => {
     const map = new Map<number, MemorizationStatus>();
@@ -487,7 +497,14 @@ export const QuranLibraryView: React.FC = () => {
                       </span>
                       <span className="text-wird-muted">الجزء {toArabicDigits(hit.juz)}</span>
                     </div>
-                    <p className="quran-text mt-1 line-clamp-2 text-base text-wird-text">{hit.uthmaniText}</p>
+                    <p className="quran-text mt-1 line-clamp-2 text-base text-wird-text">
+                      <QuranVerseText
+                        surahNumber={hit.surahNumber}
+                        verseNumber={hit.verseNumber}
+                        plainText={hit.uthmaniText}
+                        showEndMark={false}
+                      />
+                    </p>
                   </button>
                 ))}
               </div>
@@ -546,16 +563,100 @@ export const QuranLibraryView: React.FC = () => {
                 </form>
                 <button
                   type="button"
-                  onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 10))}
+                  onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 12), 'recite_test')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-3 py-1.5 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  <span>اختبر نفسك بالتلاوة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 10), 'listen')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emeraldSoft px-3 py-1.5 text-xs font-semibold text-wird-emerald hover:bg-wird-emerald hover:text-white"
                 >
                   <Headphones className="h-3.5 w-3.5" />
-                  <span>فتح في التلاوة</span>
+                  <span>استماع</span>
                 </button>
               </div>
             </div>
 
             <div className="gold-hairline my-4" />
+
+            {/* Mushaf Pages Quick-Action Strip (1-Click Save Page + Create Page Flashcards / Recite Test) */}
+            {surahPages.length > 0 && (
+              <div className="mb-4 rounded-xl border border-wird-border bg-wird-surfaceAlt/40 p-3.5">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-wird-text">
+                    <FileText className="h-3.5 w-3.5 text-wird-gold" />
+                    <span>صفحات سورة {surahMeta.nameArabic} في المصحف ({toArabicDigits(surahPages.length)} {surahPages.length === 1 ? 'صفحة' : 'صفحات'})</span>
+                  </span>
+                  <span className="text-[11px] text-wird-muted">
+                    احفظ أي صفحة وأنشئ لها بطاقات فلاش كارد أو اختبر تلاوتها بضغطة واحدة
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {surahPages.map((pg) => (
+                    <div
+                      key={pg.page}
+                      className="flex flex-wrap items-center gap-1.5 rounded-xl border border-wird-border bg-wird-surface px-3 py-2 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setHighlightVerse(pg.startVerse)}
+                        className="font-bold text-wird-emerald hover:underline"
+                      >
+                        صفحة {toArabicDigits(pg.page)}
+                      </button>
+                      <span className="text-[11px] text-wird-muted">
+                        (آية {toArabicDigits(pg.startVerse)}–{toArabicDigits(pg.endVerse)})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const cards = await createPageFlashcardsBundle({
+                            surahNumber: surahMeta.number,
+                            pageNumber: pg.page,
+                            startVerse: pg.startVerse,
+                            endVerse: pg.endVerse,
+                            includeVerseCards: true,
+                            markPageAsMemorized: true,
+                          });
+                          setStatusFeedback(
+                            `تم حفظ صفحة ${toArabicDigits(pg.page)} من سورة ${surahMeta.nameArabic} وإنشاء ${toArabicDigits(cards.length)} بطاقة فلاش كارد لها (تسميع الصفحة كاملة + بطاقات الآيات).`
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-wird-emeraldSoft px-2 py-1 text-[11px] font-semibold text-wird-emerald transition hover:bg-wird-emerald hover:text-white"
+                        title="حفظ الصفحة وإنشاء فلاش كاردز لها"
+                      >
+                        <Layers className="h-3 w-3" />
+                        <span>+ فلاش كارد للصفحة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openInAudio(surahMeta.number, pg.startVerse, pg.endVerse, 'recite_test')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-wird-border px-2 py-1 text-[11px] font-medium text-wird-text transition hover:border-wird-gold hover:text-wird-gold"
+                        title="اختبر تسميع هذه الصفحة على صفحة فارغة"
+                      >
+                        <Mic className="h-3 w-3" />
+                        <span>سمّع الصفحة</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {statusFeedback && statusFeedback.includes('بطاقة فلاش كارد') && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-wird-emeraldSoft/60 px-3 py-1.5 text-xs">
+                    <span className="font-medium text-wird-emerald">{statusFeedback}</span>
+                    <button
+                      type="button"
+                      onClick={() => openFlashcardsWithFilter('full_passage')}
+                      className="shrink-0 font-bold text-wird-emerald underline"
+                    >
+                      افتح البطاقات الآن
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Memorization Range Setter */}
             <div className="rounded-xl border border-wird-border bg-wird-surfaceAlt/50 p-4">
