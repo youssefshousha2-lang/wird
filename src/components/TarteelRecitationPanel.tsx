@@ -53,6 +53,12 @@ import {
   type WordTajweedOccurrence,
 } from '../services/tajweedAnalyzer';
 import {
+  getSpeechRecognitionCtor,
+  PersistentSpeechController,
+  type BrowserSpeechRecognitionEvent,
+  type MicStatusState,
+} from '../services/persistentSpeechController';
+import {
   buildWordAudioKey,
   playSingleWordAudio,
   subscribeWordAudio,
@@ -66,36 +72,6 @@ import { TajweedControls } from './TajweedControls';
 import { VerseAudioMiniPlayer } from './VerseAudioMiniPlayer';
 import { VerseTafsirBox } from './VerseTafsirBox';
 import type { QuranSearchDataset } from '../types/models';
-
-interface BrowserSpeechRecognitionEvent {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: {
-      isFinal: boolean;
-      [altIndex: number]: { transcript: string };
-    };
-  };
-}
-
-interface BrowserSpeechRecognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
-  onerror: ((ev: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as Record<string, unknown>;
-  return (w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null) as
-    | (new () => BrowserSpeechRecognition)
-    | null;
-}
 
 interface FlattenedMushafWord {
   globalIndex: number;
@@ -187,9 +163,11 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   const [revealedCount, setRevealedCount] = useState(0);
   // Tracks BOTH hinted words AND skipped/confused words/ayahs marked in clear RED!
   const [errorIndices, setErrorIndices] = useState<Set<number>>(new Set());
-  const [isListening, setIsListening] = useState(false);
+  const [micStatus, setMicStatus] = useState<MicStatusState>('idle');
+  const [micNotice, setMicNotice] = useState<string | null>(null);
   const [heardText, setHeardText] = useState('');
   const [speechError, setSpeechError] = useState<string | null>(null);
+  const isListening = micStatus !== 'idle';
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [showAudioHelper, setShowAudioHelper] = useState(false);
   const [showTafsirHelper, setShowTafsirHelper] = useState(false);
@@ -212,13 +190,9 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     repeatPassage: sheikhRepeatPassage,
   });
 
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const restartTimerRef = useRef<number | null>(null);
-  const watchdogTimerRef = useRef<number | null>(null);
-  const lastSpeechActivityRef = useRef<number>(0);
+  const speechCtrlRef = useRef<PersistentSpeechController | null>(null);
   const lastWordAdvanceTimeRef = useRef<number>(0);
   const slotTokensRef = useRef<Map<number, string[]>>(new Map());
-  const shouldKeepListeningRef = useRef(false);
   const cursorRef = useRef(0);
   const expectedNormsRef = useRef<string[]>([]);
   const expectedVerseNumsRef = useRef<number[]>([]);
@@ -340,26 +314,10 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   };
 
   const stopListening = useCallback(() => {
-    shouldKeepListeningRef.current = false;
-    setIsListening(false);
     slotTokensRef.current.clear();
-    if (restartTimerRef.current !== null) {
-      window.clearTimeout(restartTimerRef.current);
-      restartTimerRef.current = null;
-    }
-    if (watchdogTimerRef.current !== null) {
-      window.clearInterval(watchdogTimerRef.current);
-      watchdogTimerRef.current = null;
-    }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.onend = null;
-        recognitionRef.current.stop();
-      } catch {
-        // ignore stop errors
-      }
-      recognitionRef.current = null;
-    }
+    speechCtrlRef.current?.stop();
+    setMicStatus('idle');
+    setMicNotice(null);
   }, []);
 
   useEffect(() => {
@@ -378,180 +336,139 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     };
   }, [stopListening]);
 
-  const launchRecognitionSession = useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setSpeechError(
-        'المتصفح الحالي لا يدعم التعرّف الصوتي المباشر. يمكنك التسميع باستخدام «تلميح كلمة» أو فتح التطبيق عبر Safari/Chrome المحدّث.'
-      );
-      return;
-    }
+  const handleSpeechResult = useCallback(
+    (event: BrowserSpeechRecognitionEvent) => {
+      const startIdx = Math.max(0, event.resultIndex);
+      let latestDisplay = '';
 
-    try {
-      slotTokensRef.current.clear();
-      lastSpeechActivityRef.current = Date.now();
-      lastWordAdvanceTimeRef.current = Date.now();
+      for (let i = startIdx; i < event.results.length; i++) {
+        const resultObj = event.results[i];
+        const transcript = (resultObj?.[0]?.transcript ?? '').trim();
+        if (!transcript) continue;
+        latestDisplay = transcript;
 
-      const rec = new Ctor();
-      rec.lang = 'ar-SA';
-      rec.continuous = true;
-      rec.interimResults = true;
+        const currentSlotTokens = tokenizeArabicTranscript(transcript);
+        const prevSlotTokens = slotTokensRef.current.get(i) ?? [];
+        const deltaTokens = computeNewSpokenTokens(prevSlotTokens, currentSlotTokens);
+        slotTokensRef.current.set(i, currentSlotTokens);
 
-      rec.onresult = (event) => {
-        lastSpeechActivityRef.current = Date.now();
-        const startIdx = Math.max(0, event.resultIndex);
-        let latestDisplay = '';
+        if (deltaTokens.length === 0) continue;
 
-        for (let i = startIdx; i < event.results.length; i++) {
-          const resultObj = event.results[i];
-          const transcript = (resultObj?.[0]?.transcript ?? '').trim();
-          if (!transcript) continue;
-          latestDisplay = transcript;
+        const prevCursor = cursorRef.current;
+        const step = advanceRecitationCursor(expectedNormsRef.current, prevCursor, deltaTokens, {
+          localLookahead: 3,
+          ayahJumpLookahead: 24,
+          verseNumbers: expectedVerseNumsRef.current,
+          isInterim: !resultObj.isFinal,
+        });
 
-          const currentSlotTokens = tokenizeArabicTranscript(transcript);
-          const prevSlotTokens = slotTokensRef.current.get(i) ?? [];
-          const deltaTokens = computeNewSpokenTokens(prevSlotTokens, currentSlotTokens);
-          slotTokensRef.current.set(i, currentSlotTokens);
+        const nowMs = Date.now();
 
-          if (deltaTokens.length === 0) continue;
-
-          const prevCursor = cursorRef.current;
-          const step = advanceRecitationCursor(expectedNormsRef.current, prevCursor, deltaTokens, {
-            localLookahead: 3,
-            ayahJumpLookahead: 24,
-            verseNumbers: expectedVerseNumsRef.current,
-            isInterim: !resultObj.isFinal,
-          });
-
-          const nowMs = Date.now();
-
-          if (step.advancedBy > 0) {
-            // Assistive Tajweed timing check on smooth single-word advance (Madd / Ghunnah pacing)
-            if (step.advancedBy === 1 && step.skippedIndices.length === 0) {
-              const wordObj = wordsRef.current[prevCursor];
-              const elapsedMs = nowMs - lastWordAdvanceTimeRef.current;
-              if (wordObj) {
-                const timingSlip = detectTimingTajweedSlip(wordObj.tajweedToken, elapsedMs);
-                if (timingSlip) {
-                  recordTajweedMistake(
-                    wordObj,
-                    timingSlip,
-                    'timing_assist',
-                    `رصد صوتي مساعد: مرور سريع على موضع «${timingSlip.rule.nameArabic}» — تحقّق من استيفاء مقدار الحكم`,
-                    true
-                  );
-                }
-              }
-            }
-
-            lastWordAdvanceTimeRef.current = nowMs;
-            cursorRef.current = step.newCursor;
-            setRevealedCount(step.newCursor);
-
-            if (step.skippedIndices.length > 0) {
-              setErrorIndices((prev) => {
-                const next = new Set(prev);
-                for (const idx of step.skippedIndices) next.add(idx);
-                return next;
-              });
-              // Identify exact Tajweed rules on skipped/confused words
-              for (const skippedIdx of step.skippedIndices) {
-                const skippedWord = wordsRef.current[skippedIdx];
-                if (!skippedWord) continue;
-                const primaryRules = extractPrimaryTajweedRulesForMistake(skippedWord.tajweedToken);
-                for (const occ of primaryRules) {
-                  recordTajweedMistake(
-                    skippedWord,
-                    occ,
-                    'word_mistake',
-                    `كلمة متخطّاة/ملتبسة تحتوي على حكم «${occ.rule.nameArabic}»`,
-                    true
-                  );
-                }
-              }
-            }
-
-            if (step.newCursor >= expectedNormsRef.current.length) {
-              stopListening();
-              break;
-            }
-          } else if (step.stumbledAtCursor && resultObj.isFinal) {
-            // User stumbled on the current expected word -> highlight exact Tajweed rule inside it if present
-            const stuckWord = wordsRef.current[prevCursor];
-            if (stuckWord) {
-              const primaryRules = extractPrimaryTajweedRulesForMistake(stuckWord.tajweedToken);
-              if (primaryRules[0]) {
+        if (step.advancedBy > 0) {
+          // Assistive Tajweed timing check on smooth single-word advance (Madd / Ghunnah pacing)
+          if (step.advancedBy === 1 && step.skippedIndices.length === 0) {
+            const wordObj = wordsRef.current[prevCursor];
+            const elapsedMs = nowMs - lastWordAdvanceTimeRef.current;
+            if (wordObj) {
+              const timingSlip = detectTimingTajweedSlip(wordObj.tajweedToken, elapsedMs);
+              if (timingSlip) {
                 recordTajweedMistake(
-                  stuckWord,
-                  primaryRules[0],
-                  'word_mistake',
-                  `توقّف أو اختلاف نطق عند موضع «${primaryRules[0].rule.nameArabic}»`,
+                  wordObj,
+                  timingSlip,
+                  'timing_assist',
+                  `رصد صوتي مساعد: مرور سريع على موضع «${timingSlip.rule.nameArabic}» — تحقّق من استيفاء مقدار الحكم`,
                   true
                 );
               }
             }
           }
-        }
 
-        if (latestDisplay) {
-          setHeardText(latestDisplay);
-        }
-      };
+          lastWordAdvanceTimeRef.current = nowMs;
+          cursorRef.current = step.newCursor;
+          setRevealedCount(step.newCursor);
 
-      rec.onerror = (ev) => {
-        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-          setSpeechError('لم يُمنح إذن الميكروفون. اسمح للمتصفح بالوصول إلى الميكروفون ثم حاول مجدداً.');
-          stopListening();
-        } else if (ev.error === 'network') {
-          setSpeechError('يحتاج التعرّف الصوتي المباشر إلى اتصال بالإنترنت — يمكنك المتابعة بزر «تلميح كلمة».');
-          stopListening();
-        } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-          setSpeechError(`توقف الاستماع مؤقتاً (${ev.error}). اضغط لاستئناف التلاوة.`);
-        }
-      };
-
-      rec.onend = () => {
-        if (shouldKeepListeningRef.current && cursorRef.current < expectedNormsRef.current.length) {
-          restartTimerRef.current = window.setTimeout(() => {
-            if (shouldKeepListeningRef.current && cursorRef.current < expectedNormsRef.current.length) {
-              launchRecognitionSession();
+          if (step.skippedIndices.length > 0) {
+            setErrorIndices((prev) => {
+              const next = new Set(prev);
+              for (const idx of step.skippedIndices) next.add(idx);
+              return next;
+            });
+            // Identify exact Tajweed rules on skipped/confused words
+            for (const skippedIdx of step.skippedIndices) {
+              const skippedWord = wordsRef.current[skippedIdx];
+              if (!skippedWord) continue;
+              const primaryRules = extractPrimaryTajweedRulesForMistake(skippedWord.tajweedToken);
+              for (const occ of primaryRules) {
+                recordTajweedMistake(
+                  skippedWord,
+                  occ,
+                  'word_mistake',
+                  `كلمة متخطّاة/ملتبسة تحتوي على حكم «${occ.rule.nameArabic}»`,
+                  true
+                );
+              }
             }
-          }, 220);
-        } else {
-          setIsListening(false);
-        }
-      };
+          }
 
-      recognitionRef.current = rec;
-      rec.start();
-      setIsListening(true);
-
-      // Watchdog: recovers automatically if iPhone Safari / Chrome silently stalls the mic stream
-      if (watchdogTimerRef.current !== null) {
-        window.clearInterval(watchdogTimerRef.current);
-      }
-      watchdogTimerRef.current = window.setInterval(() => {
-        if (!shouldKeepListeningRef.current) return;
-        const idleMs = Date.now() - lastSpeechActivityRef.current;
-        if (idleMs > 9500 && recognitionRef.current) {
-          lastSpeechActivityRef.current = Date.now();
-          try {
-            recognitionRef.current.stop(); // triggers clean onend auto-restart!
-          } catch {
-            // ignore
+          if (step.newCursor >= expectedNormsRef.current.length) {
+            stopListening();
+            break;
+          }
+        } else if (step.stumbledAtCursor && resultObj.isFinal) {
+          // User stumbled on the current expected word -> highlight exact Tajweed rule inside it if present
+          const stuckWord = wordsRef.current[prevCursor];
+          if (stuckWord) {
+            const primaryRules = extractPrimaryTajweedRulesForMistake(stuckWord.tajweedToken);
+            if (primaryRules[0]) {
+              recordTajweedMistake(
+                stuckWord,
+                primaryRules[0],
+                'word_mistake',
+                `توقّف أو اختلاف نطق عند موضع «${primaryRules[0].rule.nameArabic}»`,
+                true
+              );
+            }
           }
         }
-      }, 3000);
-    } catch {
-      setSpeechError('تعذّر بدء الاستماع من الميكروفون. اضغط «استئناف التلاوة بالمايك» للمحاولة.');
-      stopListening();
-    }
-  }, [recordTajweedMistake, stopListening]);
+      }
+
+      if (latestDisplay) {
+        setHeardText(latestDisplay);
+      }
+    },
+    [recordTajweedMistake, stopListening]
+  );
+
+  // Keep latest result handler ref so persistent controller never needs re-creation mid-recitation
+  const handleSpeechResultRef = useRef(handleSpeechResult);
+  useEffect(() => {
+    handleSpeechResultRef.current = handleSpeechResult;
+  }, [handleSpeechResult]);
 
   const startListening = () => {
     setSpeechError(null);
-    shouldKeepListeningRef.current = true;
-    launchRecognitionSession();
+    setMicNotice(null);
+    slotTokensRef.current.clear();
+    lastWordAdvanceTimeRef.current = Date.now();
+
+    if (!speechCtrlRef.current) {
+      speechCtrlRef.current = new PersistentSpeechController({
+        lang: 'ar-SA',
+        maxConsecutiveFailures: 10,
+        stallTimeoutMs: 20000,
+        restartDelayMs: 320,
+        onStatusChange: (st) => setMicStatus(st),
+        onNewSessionStart: () => {
+          slotTokensRef.current.clear();
+          lastWordAdvanceTimeRef.current = Date.now();
+        },
+        onResult: (ev) => handleSpeechResultRef.current(ev),
+        onFatalError: (msg) => setSpeechError(msg),
+        onTransientNotice: (notice) => setMicNotice(notice),
+      });
+    }
+
+    speechCtrlRef.current.start();
   };
 
   const revealNextWord = useCallback(
@@ -1055,9 +972,15 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           </div>
           {isListening && (
             <div className="rounded-xl bg-wird-emeraldSoft/55 px-3.5 py-2 text-xs text-wird-emerald">
-              <span className="font-bold">يستمع الآن: </span>
+              <span className="font-bold">
+                {micStatus === 'reconnecting' ? 'إعادة وصل تلقائية: ' : 'يستمع الآن (متواصل): '}
+              </span>
               <span className="text-wird-text">
-                {heardText ? `«${heardText}»` : 'ابدأ بتلاوة الآية الأولى بصوت واضح...'}
+                {micNotice
+                  ? micNotice
+                  : heardText
+                  ? `«${heardText}»`
+                  : 'ابدأ بتلاوة الآية الأولى بصوت واضح...'}
               </span>
             </div>
           )}
