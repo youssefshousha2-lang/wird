@@ -22,6 +22,8 @@ export type ErrorCategory =
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 
+export type ColorThemeId = 'emerald' | 'blue' | 'crimson' | 'black';
+
 export type AppView =
   | 'dashboard'
   | 'session'
@@ -180,8 +182,9 @@ export interface Bookmark {
 export interface UserSettings {
   id: 'default';
   preferredReciterId: string;
-  playbackSpeed: number; // 0.75 | 1 | 1.25
+  playbackSpeed: number; // 0.75 | 1 | 1.25 | 1.5 | 1.75 | 2
   theme: ThemePreference;
+  colorTheme?: ColorThemeId;
   reminderEnabled: boolean;
   reminderTime: string; // HH:mm e.g. "06:30"
   quranFontSize: 'normal' | 'large' | 'xlarge';

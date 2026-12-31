@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { createLabeledDemoBackup } from '../data/demoData';
+import { getColorThemeOption } from '../data/colorThemes';
 import { IndexedDBRepository } from '../repositories/IndexedDBRepository';
 import { DEFAULT_USER_SETTINGS, type StorageRepository } from '../repositories/StorageRepository';
 import {
@@ -182,13 +183,20 @@ const WirdContext = createContext<WirdContextValue | null>(null);
 
 const defaultRepository: StorageRepository = new IndexedDBRepository();
 
-function applyThemeToDocument(theme: UserSettings['theme']) {
+function applyThemeToDocument(
+  theme: UserSettings['theme'],
+  colorTheme: UserSettings['colorTheme'] = 'emerald'
+) {
   const root = document.documentElement;
+  const activeColor = colorTheme ?? 'emerald';
   try {
     localStorage.setItem('wird-theme', theme);
+    localStorage.setItem('wird-color-theme', activeColor);
   } catch {
     // ignore storage errors
   }
+  root.setAttribute('data-color-theme', activeColor);
+
   const shouldDark =
     theme === 'dark' ||
     (theme === 'system' &&
@@ -198,10 +206,11 @@ function applyThemeToDocument(theme: UserSettings['theme']) {
   if (shouldDark) root.classList.add('dark');
   else root.classList.remove('dark');
 
-  // Keep iPhone Safari / PWA status bar color synced with theme
+  // Keep iPhone Safari / PWA status bar color synced with active color theme + light/dark mode
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
-    themeMeta.setAttribute('content', shouldDark ? '#0C1210' : '#FAF8F3');
+    const opt = getColorThemeOption(activeColor);
+    themeMeta.setAttribute('content', shouldDark ? opt.metaBgDark : opt.metaBgLight);
   }
 }
 
@@ -293,7 +302,7 @@ export const WirdProvider: React.FC<{
         setBookmarks(snapshot.bookmarks);
         setStudyPlans(snapshot.studyPlans);
         setActiveSession(snapshot.activeSession);
-        applyThemeToDocument(snapshot.settings.theme);
+        applyThemeToDocument(snapshot.settings.theme, snapshot.settings.colorTheme);
       } catch (err) {
         if (!cancelled) {
           setLoadError(err instanceof Error ? err.message : 'حدث خطأ أثناء تحميل بيانات المصحف.');
@@ -309,8 +318,8 @@ export const WirdProvider: React.FC<{
   }, [repository]);
 
   useEffect(() => {
-    applyThemeToDocument(settings.theme);
-  }, [settings.theme]);
+    applyThemeToDocument(settings.theme, settings.colorTheme);
+  }, [settings.theme, settings.colorTheme]);
 
   // Prefetch verified Tajweed dataset in background right after boot so toggling Tajweed in any view/flashcard is instant!
   useEffect(() => {

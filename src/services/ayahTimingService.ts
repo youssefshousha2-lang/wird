@@ -116,16 +116,17 @@ export function playAudioSegment(options: {
         }
         onStarted();
         stopPolling();
-        // High-precision 50ms check so audio stops cleanly right at the end of the ayah
+        // High-precision 30ms check with speed-aware lead so audio stops cleanly even at 1.5x–2x
         pollTimer = window.setInterval(() => {
           if (cancelled) {
             stopPolling();
             return;
           }
-          if (!audio.paused && audio.currentTime >= win.endSec - 0.04) {
+          const leadSec = Math.max(0.04, 0.03 * (audio.playbackRate || 1));
+          if (!audio.paused && audio.currentTime >= win.endSec - leadSec) {
             finishOnce();
           }
-        }, 50);
+        }, 30);
       })
       .catch(() => {
         if (!cancelled) {

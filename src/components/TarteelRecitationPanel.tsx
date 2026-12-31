@@ -5,17 +5,29 @@ import {
   CheckCircle2,
   Copy,
   Eye,
+  Headphones,
   HelpCircle,
   Info,
   Layers,
   Mic,
   MicOff,
   NotebookPen,
+  Pause,
+  Play,
+  Repeat,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
+import {
+  getReciterById,
+  PLAYBACK_SPEEDS,
+  VERIFIED_RECITERS,
+  VERSE_REPEAT_OPTIONS,
+} from '../data/reciters';
+import { useSheikhAyahPlayer } from '../hooks/useSheikhAyahPlayer';
 import {
   getSurahMushafPages,
   getTajweedVerseMarkup,
@@ -113,6 +125,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     quranUthmani,
     quranTajweed,
     settings,
+    updateSettings,
     addOrIncrementErrorNote,
     createCustomFlashcard,
     openFlashcardsWithFilter,
@@ -165,6 +178,20 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   const [showAudioHelper, setShowAudioHelper] = useState(false);
   const [showTafsirHelper, setShowTafsirHelper] = useState(false);
   const [activeWordKey, setActiveWordKey] = useState<string | null>(null);
+  const [sheikhRepeatCount, setSheikhRepeatCount] = useState<number>(1);
+  const [sheikhRepeatPassage, setSheikhRepeatPassage] = useState<boolean>(false);
+
+  const reciter = getReciterById(settings.preferredReciterId);
+
+  const sheikhPlayer = useSheikhAyahPlayer({
+    surahNumber: surahNum,
+    startVerse,
+    endVerse,
+    reciterId: settings.preferredReciterId,
+    playbackSpeed: settings.playbackSpeed || 1,
+    verseRepeatCount: sheikhRepeatCount,
+    repeatPassage: sheikhRepeatPassage,
+  });
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const restartTimerRef = useRef<number | null>(null);
@@ -684,6 +711,40 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            onClick={() => sheikhPlayer.toggleSingleAyah(currentVerseNumber)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              sheikhPlayer.isPlaying
+                ? 'border-wird-emerald bg-wird-emerald text-white shadow-sm'
+                : 'border-wird-emerald/40 bg-wird-emeraldSoft/60 text-wird-emerald hover:bg-wird-emerald hover:text-white'
+            }`}
+            title={`سماع الشيخ ${reciter.nameArabic} أثناء التسميع`}
+          >
+            {sheikhPlayer.isPlaying ? (
+              <>
+                <Pause className="h-3.5 w-3.5" />
+                <span>إيقاف الشيخ (آية {toArabicDigits(sheikhPlayer.activeVerse)})</span>
+              </>
+            ) : (
+              <>
+                <Headphones className="h-3.5 w-3.5" />
+                <span>سماع الشيخ (آية {toArabicDigits(currentVerseNumber)})</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAudioHelper((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              showAudioHelper
+                ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                : 'border-wird-border text-wird-muted hover:border-wird-emerald hover:text-wird-emerald'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>خيارات الشيخ</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setShowTafsirHelper((v) => !v)}
             className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               showTafsirHelper
@@ -693,14 +754,6 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           >
             <BookOpenText className="h-3.5 w-3.5" />
             <span>تفسير الآية</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAudioHelper((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-emerald"
-          >
-            <Volume2 className="h-3.5 w-3.5" />
-            <span>سماع الآية</span>
           </button>
           <button
             type="button"
@@ -762,12 +815,107 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           {actionToast && <p className="text-xs font-semibold text-wird-emerald">{actionToast}</p>}
         </div>
 
-        {showAudioHelper && (
-          <VerseAudioMiniPlayer
-            surahNumber={surahNum}
-            startVerse={currentVerseNumber}
-            label={`الاستماع للآية ${toArabicDigits(currentVerseNumber)} لتذكّرها`}
-          />
+        {/* Live Sheikh Audio Bar During Recitation (choose Sheikh, play passage/ayah, repeat 1x/2x/3x/5x/∞, speed 0.75x..2x) */}
+        {(showAudioHelper || sheikhPlayer.isPlaying || sheikhPlayer.audioError) && (
+          <div className="space-y-3 rounded-2xl border border-wird-emerald/25 bg-wird-surfaceAlt/65 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => sheikhPlayer.togglePassagePlay(currentVerseNumber)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-wird-emerald text-white shadow-sm transition hover:bg-wird-emeraldHover"
+                  aria-label={sheikhPlayer.isPlaying ? 'إيقاف صوت الشيخ' : 'تشغيل تلاوة الشيخ للمقطع'}
+                  title="تشغيل المقطع كاملاً بصوت الشيخ"
+                >
+                  {sheikhPlayer.isPlaying ? (
+                    <Pause className="h-4 w-4" />
+                  ) : (
+                    <Play className="h-4 w-4" />
+                  )}
+                </button>
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-wird-text">
+                    <Headphones className="h-3.5 w-3.5 text-wird-emerald" />
+                    <span className="truncate">{reciter.nameArabic}</span>
+                  </p>
+                  <p className="text-[11px] text-wird-muted">
+                    {sheikhPlayer.isPlaying
+                      ? `يقرأ الآن الآية ${toArabicDigits(sheikhPlayer.activeVerse)} • السرعة ${settings.playbackSpeed}x`
+                      : `اضغط ▶ لتلاوة المقطع، أو اضغط رقم أي آية ﴿١﴾ لسماعها منفردةً`}
+                  </p>
+                </div>
+              </div>
+
+              <select
+                aria-label="اختيار القارئ أثناء التسميع"
+                value={settings.preferredReciterId}
+                onChange={(e) => updateSettings({ preferredReciterId: e.target.value })}
+                className="rounded-xl border border-wird-border bg-wird-surface px-2.5 py-1.5 text-xs text-wird-text outline-none focus:border-wird-emerald"
+              >
+                {VERIFIED_RECITERS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.nameArabic}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2 py-1">
+                <span className="text-[11px] text-wird-muted">تكرار الآية:</span>
+                {VERSE_REPEAT_OPTIONS.map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setSheikhRepeatCount(cnt)}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      sheikhRepeatCount === cnt
+                        ? 'bg-wird-emerald text-white'
+                        : 'text-wird-muted hover:text-wird-text'
+                    }`}
+                  >
+                    {cnt === 0 ? '∞' : `${toArabicDigits(cnt)}×`}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSheikhRepeatPassage((r) => !r)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  sheikhRepeatPassage
+                    ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                    : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>تكرار المقطع</span>
+              </button>
+
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2 py-1">
+                <span className="text-[11px] text-wird-muted">السرعة:</span>
+                {PLAYBACK_SPEEDS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => updateSettings({ playbackSpeed: spd })}
+                    className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                      settings.playbackSpeed === spd
+                        ? 'bg-wird-emerald text-white'
+                        : 'text-wird-muted hover:text-wird-text'
+                    }`}
+                    dir="ltr"
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {sheikhPlayer.audioError && (
+              <p className="text-xs text-wird-danger">{sheikhPlayer.audioError}</p>
+            )}
+          </div>
         )}
 
         {showTafsirHelper && (
@@ -780,7 +928,9 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-wird-border pb-3 text-xs">
           <span className="font-bold text-wird-emerald">سورة {surahMeta.nameArabic}</span>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-wird-muted">اضغط أي كلمة ظاهرة لسماع نطقها 🔊</span>
+            <span className="text-[11px] text-wird-muted">
+              اضغط الكلمة لنطقها 🔊 • اضغط رقم الآية ﴿١﴾ لسماعها بصوت الشيخ
+            </span>
             <span className="rounded-full bg-wird-goldSoft px-3 py-0.5 font-semibold text-wird-gold">
               الآيات {toArabicDigits(startVerse)} – {toArabicDigits(endVerse)}
               {passageVerses[0] ? ` • ص ${toArabicDigits(passageVerses[0].page)}` : ''}
@@ -800,8 +950,12 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
             const verseHasErrors = vWords.some(
               (w) => w.globalIndex < revealedCount && errorIndices.has(w.globalIndex)
             );
+            const isSheikhReadingVerse = sheikhPlayer.isPlaying && sheikhPlayer.activeVerse === vNum;
             return (
-              <React.Fragment key={vNum}>
+              <span
+                key={vNum}
+                className={`inline transition ${isSheikhReadingVerse ? 'ayah-inline-playing' : ''}`}
+              >
                 {vWords.map((w) => {
                   const isRevealed = w.globalIndex < revealedCount;
                   const isNextCursor = w.globalIndex === revealedCount;
@@ -861,19 +1015,32 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                     </React.Fragment>
                   );
                 })}
-                <span
-                  className={`ayah-end-mark ${
-                    verseHasErrors
+                <button
+                  type="button"
+                  onClick={() => sheikhPlayer.toggleSingleAyah(vNum)}
+                  className={`ayah-end-mark ayah-end-mark-btn ${
+                    isSheikhReadingVerse
+                      ? 'ayah-end-mark-playing'
+                      : verseHasErrors
                       ? '!text-[#c81e1e] dark:!text-[#f87171]'
                       : verseComplete
                       ? ''
-                      : 'opacity-45'
+                      : 'opacity-70 hover:opacity-100'
                   }`}
-                  title={verseHasErrors ? 'هذه الآية تحتوي على كلمات مغلوطة أو منسية' : undefined}
+                  title={
+                    isSheikhReadingVerse
+                      ? `إيقاف تلاوة الآية ${toArabicDigits(vNum)}`
+                      : `اضغط لسماع الآية ${toArabicDigits(vNum)} بصوت ${reciter.nameArabic}`
+                  }
+                  aria-label={
+                    isSheikhReadingVerse
+                      ? `إيقاف تلاوة الآية ${toArabicDigits(vNum)}`
+                      : `سماع الآية ${toArabicDigits(vNum)} بصوت الشيخ`
+                  }
                 >
                   ﴿{toArabicDigits(vNum)}﴾
-                </span>{' '}
-              </React.Fragment>
+                </button>{' '}
+              </span>
             );
           })}
         </div>

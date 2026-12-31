@@ -1,5 +1,8 @@
 import type { AudioReciter } from '../types/models';
 
+export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+export const VERSE_REPEAT_OPTIONS = [1, 2, 3, 5, 0] as const; // 0 = infinite loop
+
 /**
  * Verified Quran Recitation Audio Sources:
  *  - Sheikh Ahmed Mohamed Amer: Full 114 surahs via MP3Quran.net + official 6,236-ayah millisecond

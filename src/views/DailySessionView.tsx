@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
+import { useSheikhAyahPlayer } from '../hooks/useSheikhAyahPlayer';
 import { buildDailySessionPlan } from '../services/srsEngine';
 import { getLocalDateKey, getVerseRange, toArabicDigits } from '../services/quranService';
 import { FlashcardItem } from '../components/FlashcardItem';
@@ -81,6 +82,16 @@ export const DailySessionView: React.FC = () => {
   const [timerRunning, setTimerRunning] = useState<boolean>(Boolean(activeSession));
   const [completedSummary, setCompletedSummary] = useState<ReviewSession | null>(null);
   const [recitationMode, setRecitationMode] = useState<'blank_test' | 'read'>('blank_test');
+
+  const phaseDPlayer = useSheikhAyahPlayer({
+    surahNumber: sessionState?.recitationPassage?.surahNumber ?? 1,
+    startVerse: sessionState?.recitationPassage?.startVerse ?? 1,
+    endVerse: sessionState?.recitationPassage?.endVerse ?? 7,
+    reciterId: settings.preferredReciterId,
+    playbackSpeed: settings.playbackSpeed || 1,
+    verseRepeatCount: 1,
+    repeatPassage: false,
+  });
 
   // Sync restored active session from context if loaded asynchronously
   useEffect(() => {
@@ -717,16 +728,23 @@ export const DailySessionView: React.FC = () => {
                       {recitationSurahMeta.bismillah}
                     </p>
                   )}
-                  <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                    {recitationVerses.map((v) => (
-                      <React.Fragment key={v.number}>
-                        <QuranVerseText
-                          surahNumber={sessionState.recitationPassage!.surahNumber}
-                          verseNumber={v.number}
-                          plainText={v.text}
-                        />{' '}
-                      </React.Fragment>
-                    ))}
+                  <p className={`quran-text ${fontSizeClass} text-justify leading-[2.55] text-wird-text`}>
+                    {recitationVerses.map((v) => {
+                      const isPlayingThis = phaseDPlayer.isPlaying && phaseDPlayer.activeVerse === v.number;
+                      return (
+                        <React.Fragment key={v.number}>
+                          <span className={`inline transition ${isPlayingThis ? 'ayah-inline-playing' : ''}`}>
+                            <QuranVerseText
+                              surahNumber={sessionState.recitationPassage!.surahNumber}
+                              verseNumber={v.number}
+                              plainText={v.text}
+                              isAyahPlaying={isPlayingThis}
+                              onAyahNumberClick={(vNum) => phaseDPlayer.toggleSingleAyah(vNum)}
+                            />
+                          </span>{' '}
+                        </React.Fragment>
+                      );
+                    })}
                   </p>
                 </div>
               ) : (

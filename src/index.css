@@ -19,6 +19,10 @@
   --wird-danger-soft: #fbeceb;
   --wird-amber: #a86b1d;
   --wird-amber-soft: #fbf2e1;
+  --wird-hero-bg: #0f4c3a;
+  --wird-hero-border: rgba(15, 76, 58, 0.28);
+  --wird-hero-btn-bg: #faf8f3;
+  --wird-hero-btn-text: #0f4c3a;
 
   /* Distinct, high-clarity Tajweed color palette (Light Mode — clearly separated per rule) */
   --tj-ghunnah: #d95f02;
@@ -50,6 +54,10 @@
   --wird-danger-soft: #2c1918;
   --wird-amber: #d49d4a;
   --wird-amber-soft: #2a2114;
+  --wird-hero-bg: #142720;
+  --wird-hero-border: #27463b;
+  --wird-hero-btn-bg: #2b5c4c;
+  --wird-hero-btn-text: #f2efe7;
 
   /* Distinct, high-clarity Tajweed color palette (Dark Mode — clearly separated & eye-friendly) */
   --tj-ghunnah: #fb923c;
@@ -63,7 +71,124 @@
   --tj-silent: #64748b;
 }
 
-/* Ensure calm, high-legibility muted sage for emerald text/icons in Dark Mode while keeping buttons deep & soft */
+/* ── COLOR THEME: BLUE (الأزرق الملكي الهادئ) ─────────────────────────────── */
+:root[data-color-theme='blue'] {
+  --wird-bg: #f6f8fc;
+  --wird-surface: #ffffff;
+  --wird-surface-alt: #ebf0f8;
+  --wird-border: #d8e1ee;
+  --wird-text: #162131;
+  --wird-muted: #566882;
+  --wird-emerald: #1b4d89;
+  --wird-emerald-hover: #143b6b;
+  --wird-emerald-soft: #e6effa;
+  --wird-emerald-ink: #1b4d89;
+  --wird-gold: #b6893b;
+  --wird-gold-soft: #f7f0e0;
+  --wird-hero-bg: #1b4d89;
+  --wird-hero-border: rgba(27, 77, 137, 0.3);
+  --wird-hero-btn-bg: #f6f8fc;
+  --wird-hero-btn-text: #1b4d89;
+}
+
+.dark[data-color-theme='blue'] {
+  --wird-bg: #0b1019;
+  --wird-surface: #121a28;
+  --wird-surface-alt: #182334;
+  --wird-border: #25344b;
+  --wird-text: #ebeef5;
+  --wird-muted: #8ea1bc;
+  --wird-emerald: #2c5b96;
+  --wird-emerald-hover: #234c80;
+  --wird-emerald-soft: #162438;
+  --wird-emerald-ink: #7eb0e8;
+  --wird-gold: #cfa95f;
+  --wird-gold-soft: #262217;
+  --wird-hero-bg: #132136;
+  --wird-hero-border: #263f63;
+  --wird-hero-btn-bg: #2c5b96;
+  --wird-hero-btn-text: #f3f6fb;
+}
+
+/* ── COLOR THEME: CRIMSON (الأحمر العنابي الهادئ) ─────────────────────────── */
+:root[data-color-theme='crimson'] {
+  --wird-bg: #fbf7f7;
+  --wird-surface: #ffffff;
+  --wird-surface-alt: #f5ebeb;
+  --wird-border: #e8d5d5;
+  --wird-text: #29181b;
+  --wird-muted: #755b60;
+  --wird-emerald: #8c2232;
+  --wird-emerald-hover: #701a27;
+  --wird-emerald-soft: #f9e8eb;
+  --wird-emerald-ink: #8c2232;
+  --wird-gold: #b68a3e;
+  --wird-gold-soft: #f7efe0;
+  --wird-hero-bg: #8c2232;
+  --wird-hero-border: rgba(140, 34, 50, 0.3);
+  --wird-hero-btn-bg: #fbf7f7;
+  --wird-hero-btn-text: #8c2232;
+}
+
+.dark[data-color-theme='crimson'] {
+  --wird-bg: #140d0f;
+  --wird-surface: #1e1417;
+  --wird-surface-alt: #281b1f;
+  --wird-border: #3d282e;
+  --wird-text: #f3ecee;
+  --wird-muted: #b0959b;
+  --wird-emerald: #943444;
+  --wird-emerald-hover: #7c2a38;
+  --wird-emerald-soft: #2e181d;
+  --wird-emerald-ink: #e08d9a;
+  --wird-gold: #cfa85f;
+  --wird-gold-soft: #2a2217;
+  --wird-hero-bg: #2a151a;
+  --wird-hero-border: #4d2630;
+  --wird-hero-btn-bg: #943444;
+  --wird-hero-btn-text: #faf4f5;
+}
+
+/* ── COLOR THEME: BLACK (الأسود الفخم — Charcoal Light / Pure OLED Dark) ─── */
+:root[data-color-theme='black'] {
+  --wird-bg: #f6f6f5;
+  --wird-surface: #ffffff;
+  --wird-surface-alt: #ececeb;
+  --wird-border: #dcdcd9;
+  --wird-text: #141618;
+  --wird-muted: #5d6268;
+  --wird-emerald: #1c1f23;
+  --wird-emerald-hover: #0e1012;
+  --wird-emerald-soft: #e8eaec;
+  --wird-emerald-ink: #1c1f23;
+  --wird-gold: #b48a3e;
+  --wird-gold-soft: #f6eedc;
+  --wird-hero-bg: #181a1d;
+  --wird-hero-border: rgba(24, 26, 29, 0.35);
+  --wird-hero-btn-bg: #f6f6f5;
+  --wird-hero-btn-text: #181a1d;
+}
+
+.dark[data-color-theme='black'] {
+  --wird-bg: #000000;
+  --wird-surface: #0b0c0d;
+  --wird-surface-alt: #141618;
+  --wird-border: #24272a;
+  --wird-text: #f0efe9;
+  --wird-muted: #989ea5;
+  --wird-emerald: #2c3138;
+  --wird-emerald-hover: #21252b;
+  --wird-emerald-soft: #171a1e;
+  --wird-emerald-ink: #d4b06a;
+  --wird-gold: #d4b06a;
+  --wird-gold-soft: #221d13;
+  --wird-hero-bg: #0f1113;
+  --wird-hero-border: #2b2f35;
+  --wird-hero-btn-bg: #2c3138;
+  --wird-hero-btn-text: #f0efe9;
+}
+
+/* Ensure calm, high-legibility accent ink in Dark Mode across every color theme */
 .dark .text-wird-emerald {
   color: var(--wird-emerald-ink);
 }
@@ -73,7 +198,7 @@
 }
 
 .dark .border-wird-emerald {
-  border-color: #3d7562;
+  border-color: color-mix(in srgb, var(--wird-emerald-ink) 55%, transparent);
 }
 
 html {
@@ -259,6 +384,38 @@ a,
   margin-inline: 0.35rem;
   vertical-align: middle;
   user-select: none;
+}
+
+/* Interactive clickable ayah number (tap ﴿١﴾ to hear that exact ayah from the Sheikh) */
+.ayah-end-mark-btn {
+  cursor: pointer;
+  border-radius: 9999px;
+  padding: 0.05rem 0.3rem;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.ayah-end-mark-btn:hover {
+  background-color: color-mix(in srgb, var(--wird-emerald) 14%, transparent);
+  color: var(--wird-emerald-ink);
+  transform: scale(1.06);
+}
+
+.ayah-end-mark-btn:active {
+  transform: scale(0.95);
+}
+
+.ayah-end-mark-playing {
+  background-color: var(--wird-emerald) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wird-emerald) 28%, transparent);
+}
+
+.ayah-inline-playing {
+  background-color: color-mix(in srgb, var(--wird-emerald) 11%, transparent);
+  border-radius: 0.45rem;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding-inline: 0.18rem;
 }
 
 .wird-card {

@@ -126,7 +126,13 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Prominent Hero CTA: Start Today's WIRD */}
-      <section className="relative overflow-hidden rounded-2xl border border-wird-emerald/25 bg-wird-emerald p-6 text-white shadow-elevated dark:border-[#27463b] dark:bg-[#142720] sm:p-7">
+      <section
+        className="relative overflow-hidden rounded-2xl border p-6 text-white shadow-elevated sm:p-7"
+        style={{
+          backgroundColor: 'var(--wird-hero-bg)',
+          borderColor: 'var(--wird-hero-border)',
+        }}
+      >
         <div className="pointer-events-none absolute -left-16 -top-16 h-52 w-52 rounded-full bg-white/5 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-20 right-10 h-44 w-44 rounded-full bg-[#C9A45C]/10 blur-2xl" />
 
@@ -174,7 +180,11 @@ export const DashboardView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveView('session')}
-                className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#FAF8F3] px-6 py-3.5 text-sm font-bold text-[#0F4C3A] shadow-calm transition hover:bg-white dark:bg-[#2b5c4c] dark:text-[#f2efe7] dark:hover:bg-[#356f5c]"
+                className="inline-flex items-center justify-center gap-2.5 rounded-xl px-6 py-3.5 text-sm font-bold shadow-calm transition hover:opacity-95"
+                style={{
+                  backgroundColor: 'var(--wird-hero-btn-bg)',
+                  color: 'var(--wird-hero-btn-text)',
+                }}
               >
                 <PlayCircle className="h-5 w-5" />
                 <span>{activeSession ? 'استأنف وِرد اليوم' : 'ابدأ وِرد اليوم'}</span>
@@ -183,7 +193,11 @@ export const DashboardView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveView('library')}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FAF8F3] px-6 py-3.5 text-sm font-bold text-[#0F4C3A] shadow-calm transition hover:bg-white dark:bg-[#2b5c4c] dark:text-[#f2efe7] dark:hover:bg-[#356f5c]"
+                className="inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-sm font-bold shadow-calm transition hover:opacity-95"
+                style={{
+                  backgroundColor: 'var(--wird-hero-btn-bg)',
+                  color: 'var(--wird-hero-btn-text)',
+                }}
               >
                 <BookOpen className="h-5 w-5" />
                 <span>تحديد السور المحفوظة الآن</span>

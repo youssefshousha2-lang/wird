@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, Repeat, Volume2, AlertCircle } from 'lucide-react';
-import { buildSurahAudioUrl, buildVerseAudioUrl, getReciterById } from '../data/reciters';
+import {
+  buildSurahAudioUrl,
+  buildVerseAudioUrl,
+  getReciterById,
+  PLAYBACK_SPEEDS,
+  VERSE_REPEAT_OPTIONS,
+} from '../data/reciters';
 import {
   getAyahTimeWindow,
   loadAyahTimings,
@@ -24,22 +30,30 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
   label,
   compact = false,
 }) => {
-  const { settings } = useWird();
+  const { settings, updateSettings } = useWird();
   const finalEndVerse = Math.max(startVerse, endVerse ?? startVerse);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cancelSegmentRef = useRef<(() => void) | null>(null);
-  const repeatRef = useRef(false);
+  const repeatCountRef = useRef<number>(1);
+  const speedRef = useRef<number>(settings.playbackSpeed || 1);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentVerse, setCurrentVerse] = useState(startVerse);
-  const [repeat, setRepeat] = useState(false);
+  const [repeatCount, setRepeatCount] = useState<number>(1); // 1 | 2 | 3 | 5 | 0 (∞)
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const reciter = getReciterById(settings.preferredReciterId);
 
   useEffect(() => {
-    repeatRef.current = repeat;
-  }, [repeat]);
+    repeatCountRef.current = repeatCount;
+  }, [repeatCount]);
+
+  useEffect(() => {
+    speedRef.current = settings.playbackSpeed || 1;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = speedRef.current;
+    }
+  }, [settings.playbackSpeed]);
 
   const cleanupPlayback = () => {
     if (cancelSegmentRef.current) {
@@ -65,7 +79,25 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
     };
   }, []);
 
-  const playVerse = async (verseNum: number) => {
+  const advanceAfterVerse = (verseNum: number, iteration: number) => {
+    const rCnt = repeatCountRef.current;
+    if (rCnt === 0) {
+      void playVerse(verseNum, iteration + 1);
+      return;
+    }
+    if (iteration < rCnt) {
+      void playVerse(verseNum, iteration + 1);
+      return;
+    }
+    if (verseNum < finalEndVerse) {
+      void playVerse(verseNum + 1, 1);
+    } else {
+      setIsPlaying(false);
+      setCurrentVerse(startVerse);
+    }
+  };
+
+  const playVerse = async (verseNum: number, iteration = 1) => {
     cleanupPlayback();
     setErrorMsg(null);
     if (!audioRef.current) {
@@ -86,18 +118,9 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
             audio,
             url: surahUrl,
             window: win,
-            playbackSpeed: settings.playbackSpeed || 1,
+            playbackSpeed: speedRef.current,
             onStarted: () => setIsPlaying(true),
-            onWindowEnd: () => {
-              if (verseNum < finalEndVerse) {
-                playVerse(verseNum + 1);
-              } else if (repeatRef.current) {
-                playVerse(startVerse);
-              } else {
-                setIsPlaying(false);
-                setCurrentVerse(startVerse);
-              }
-            },
+            onWindowEnd: () => advanceAfterVerse(verseNum, iteration),
             onError: () => {
               setIsPlaying(false);
               setErrorMsg('تعذّر تشغيل التلاوة الصوتية حالياً (تحقق من الاتصال بالإنترنت).');
@@ -115,17 +138,8 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
     // Standard ayah-by-ayah reciter (EveryAyah)
     const url = buildVerseAudioUrl(reciter.id, surahNumber, verseNum);
     audio.src = url;
-    audio.playbackRate = settings.playbackSpeed || 1;
-    audio.onended = () => {
-      if (verseNum < finalEndVerse) {
-        playVerse(verseNum + 1);
-      } else if (repeatRef.current) {
-        playVerse(startVerse);
-      } else {
-        setIsPlaying(false);
-        setCurrentVerse(startVerse);
-      }
-    };
+    audio.playbackRate = speedRef.current;
+    audio.onended = () => advanceAfterVerse(verseNum, iteration);
     audio.onerror = () => {
       setIsPlaying(false);
       setErrorMsg('تعذّر تشغيل التلاوة الصوتية حالياً (تحقق من الاتصال بالإنترنت).');
@@ -145,7 +159,13 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
       setIsPlaying(false);
       return;
     }
-    playVerse(currentVerse);
+    void playVerse(currentVerse, 1);
+  };
+
+  const cycleCompactRepeat = () => {
+    const idx = VERSE_REPEAT_OPTIONS.indexOf(repeatCount as (typeof VERSE_REPEAT_OPTIONS)[number]);
+    const next = VERSE_REPEAT_OPTIONS[(idx + 1) % VERSE_REPEAT_OPTIONS.length];
+    setRepeatCount(next);
   };
 
   if (compact) {
@@ -166,16 +186,17 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setRepeat((r) => !r)}
-          className={`rounded-lg border p-1.5 transition ${
-            repeat
+          onClick={cycleCompactRepeat}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+            repeatCount !== 1
               ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
               : 'border-wird-border text-wird-muted hover:text-wird-text'
           }`}
-          title="تكرار الآية"
+          title="تكرار الآية (١× / ٢× / ٣× / ٥× / ∞)"
           aria-label="تكرار الآية"
         >
-          <Repeat className="h-3.5 w-3.5" />
+          <Repeat className="h-3 w-3" />
+          <span>{repeatCount === 0 ? '∞' : `${toArabicDigits(repeatCount)}×`}</span>
         </button>
         {errorMsg && (
           <span className="text-[11px] text-wird-danger" title={errorMsg}>
@@ -187,13 +208,13 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
   }
 
   return (
-    <div className="rounded-xl border border-wird-border bg-wird-surfaceAlt/60 p-3">
+    <div className="space-y-2.5 rounded-xl border border-wird-border bg-wird-surfaceAlt/60 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={togglePlay}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-wird-emerald text-white transition hover:bg-wird-emeraldHover"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-wird-emerald text-white transition hover:bg-wird-emeraldHover"
             aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل التلاوة'}
           >
             {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
@@ -210,20 +231,46 @@ export const VerseAudioMiniPlayer: React.FC<VerseAudioMiniPlayerProps> = ({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setRepeat((r) => !r)}
-          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            repeat
-              ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
-              : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
-          }`}
-        >
-          <Repeat className="h-3.5 w-3.5" />
-          <span>{repeat ? 'التكرار مفعّل' : 'تكرار'}</span>
-        </button>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div className="flex items-center gap-0.5 rounded-lg border border-wird-border bg-wird-surface px-1.5 py-1">
+            <span className="px-1 text-wird-muted">تكرار:</span>
+            {VERSE_REPEAT_OPTIONS.map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                onClick={() => setRepeatCount(cnt)}
+                className={`rounded px-1.5 py-0.5 font-semibold ${
+                  repeatCount === cnt
+                    ? 'bg-wird-emerald text-white'
+                    : 'text-wird-muted hover:text-wird-text'
+                }`}
+              >
+                {cnt === 0 ? '∞' : `${toArabicDigits(cnt)}×`}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-0.5 rounded-lg border border-wird-border bg-wird-surface px-1.5 py-1">
+            <span className="px-1 text-wird-muted">سرعة:</span>
+            {PLAYBACK_SPEEDS.map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                onClick={() => updateSettings({ playbackSpeed: spd })}
+                className={`rounded px-1.5 py-0.5 font-semibold ${
+                  settings.playbackSpeed === spd
+                    ? 'bg-wird-emerald text-white'
+                    : 'text-wird-muted hover:text-wird-text'
+                }`}
+                dir="ltr"
+              >
+                {spd}x
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-      {errorMsg && <p className="mt-2 text-xs text-wird-danger">{errorMsg}</p>}
+      {errorMsg && <p className="text-xs text-wird-danger">{errorMsg}</p>}
     </div>
   );
 };

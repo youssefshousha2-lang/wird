@@ -15,24 +15,17 @@ import {
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import {
-  buildSurahAudioUrl,
-  buildVerseAudioUrl,
   getReciterById,
+  PLAYBACK_SPEEDS,
   VERIFIED_RECITERS,
+  VERSE_REPEAT_OPTIONS,
 } from '../data/reciters';
-import {
-  getAyahTimeWindow,
-  loadAyahTimings,
-  playAudioSegment,
-} from '../services/ayahTimingService';
+import { useSheikhAyahPlayer } from '../hooks/useSheikhAyahPlayer';
 import { getVerseRange, toArabicDigits } from '../services/quranService';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { TajweedControls } from '../components/TajweedControls';
 import { TarteelRecitationPanel } from '../components/TarteelRecitationPanel';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
-
-const SPEEDS = [0.75, 1, 1.25];
-const VERSE_REPEAT_OPTIONS = [1, 3, 5, 0]; // 0 means infinite single-verse loop
 
 export const AudioRecitationView: React.FC = () => {
   const { quranMeta, quranUthmani, settings, updateSettings, audioTarget, setAudioSelection } =
@@ -47,14 +40,11 @@ export const AudioRecitationView: React.FC = () => {
   const setStartVerse = (v: number) => setAudioSelection({ startVerse: v });
   const setEndVerse = (v: number) => setAudioSelection({ endVerse: v });
 
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [activeVerse, setActiveVerse] = useState(startVerse);
   const [verseRepeatCount, setVerseRepeatCount] = useState<number>(1);
   const [repeatPassage, setRepeatPassage] = useState<boolean>(false);
   const [hideTextForRecall, setHideTextForRecall] = useState<boolean>(
     settings.listenBeforeRecallDefault
   );
-  const [audioError, setAudioError] = useState<string | null>(null);
 
   // Voice recording for personal self-review
   const [isRecording, setIsRecording] = useState(false);
@@ -62,28 +52,34 @@ export const AudioRecitationView: React.FC = () => {
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const cancelSegmentRef = useRef<(() => void) | null>(null);
-  const verseRepeatRef = useRef(verseRepeatCount);
-  const repeatPassageRef = useRef(repeatPassage);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    verseRepeatRef.current = verseRepeatCount;
-  }, [verseRepeatCount]);
-
-  useEffect(() => {
-    repeatPassageRef.current = repeatPassage;
-  }, [repeatPassage]);
-
-  useEffect(() => {
-    setActiveVerse(audioTarget.startVerse);
-  }, [audioTarget.surahNumber, audioTarget.startVerse]);
-
   const surahMeta = quranMeta?.surahs[surahNum - 1];
   const reciter = getReciterById(settings.preferredReciterId);
+
+  const safeEndVerse = Math.min(
+    surahMeta?.ayahCount ?? endVerse,
+    Math.max(startVerse, endVerse)
+  );
+
+  const {
+    isPlaying,
+    activeVerse,
+    audioError,
+    toggleSingleAyah,
+    togglePassagePlay,
+    stopPlayback,
+  } = useSheikhAyahPlayer({
+    surahNumber: surahNum,
+    startVerse,
+    endVerse: safeEndVerse,
+    reciterId: settings.preferredReciterId,
+    playbackSpeed: settings.playbackSpeed || 1,
+    verseRepeatCount,
+    repeatPassage,
+  });
 
   const passageVerses = useMemo(() => {
     if (!quranUthmani || !surahMeta) return [];
@@ -92,125 +88,16 @@ export const AudioRecitationView: React.FC = () => {
     return getVerseRange(quranUthmani, surahNum, s, e);
   }, [endVerse, quranUthmani, startVerse, surahMeta, surahNum]);
 
-  const stopPlayback = () => {
-    if (cancelSegmentRef.current) {
-      cancelSegmentRef.current();
-      cancelSegmentRef.current = null;
-    }
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
-    setIsPlaying(false);
-  };
-
   useEffect(() => {
     return () => {
-      if (cancelSegmentRef.current) cancelSegmentRef.current();
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
     };
   }, [recordedAudioUrl]);
 
-  const advanceAfterVerse = (verseNumber: number, repeatIteration: number) => {
-    const vRep = verseRepeatRef.current;
-    if (vRep === 0) {
-      playFromVerse(verseNumber, repeatIteration + 1);
-      return;
-    }
-    if (repeatIteration < vRep) {
-      playFromVerse(verseNumber, repeatIteration + 1);
-      return;
-    }
-    const safeEnd = Math.min(surahMeta?.ayahCount ?? endVerse, Math.max(startVerse, endVerse));
-    if (verseNumber < safeEnd) {
-      playFromVerse(verseNumber + 1, 1);
-    } else if (repeatPassageRef.current) {
-      playFromVerse(startVerse, 1);
-    } else {
-      setIsPlaying(false);
-      setActiveVerse(startVerse);
-    }
-  };
-
-  const playFromVerse = async (verseNumber: number, repeatIteration = 1) => {
-    if (cancelSegmentRef.current) {
-      cancelSegmentRef.current();
-      cancelSegmentRef.current = null;
-    }
-    setAudioError(null);
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-    }
-    const audio = audioRef.current;
-    setActiveVerse(verseNumber);
-
-    // Timed-surah reciter (Sheikh Ahmed Mohamed Amer — exact millisecond ayah seeking!)
-    if (reciter.granularity === 'timed_surah' && reciter.timingsPath) {
-      try {
-        const timings = await loadAyahTimings(reciter.timingsPath);
-        const win = getAyahTimeWindow(timings, surahNum, verseNumber);
-        const surahUrl = buildSurahAudioUrl(reciter.id, surahNum);
-
-        if (win) {
-          cancelSegmentRef.current = playAudioSegment({
-            audio,
-            url: surahUrl,
-            window: win,
-            playbackSpeed: settings.playbackSpeed || 1,
-            onStarted: () => setIsPlaying(true),
-            onWindowEnd: () => advanceAfterVerse(verseNumber, repeatIteration),
-            onError: () => {
-              setIsPlaying(false);
-              setAudioError('تعذّر تحميل التلاوة الصوتية من الخادم. تأكد من الاتصال بالإنترنت.');
-            },
-          });
-          return;
-        }
-      } catch {
-        setIsPlaying(false);
-        setAudioError('تعذّر تحميل ملف توقيتات الآيات لهذا القارئ.');
-        return;
-      }
-    }
-
-    // Direct ayah-by-ayah reciter (EveryAyah)
-    const url = buildVerseAudioUrl(reciter.id, surahNum, verseNumber);
-    audio.src = url;
-    audio.playbackRate = settings.playbackSpeed || 1;
-    audio.onended = () => advanceAfterVerse(verseNumber, repeatIteration);
-    audio.onerror = () => {
-      setIsPlaying(false);
-      setAudioError('تعذّر تحميل ملف التلاوة من الخادم. تأكد من اتصالك بالإنترنت أو جرّب قارئاً آخر.');
-    };
-
-    audio
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => {
-        setIsPlaying(false);
-        setAudioError('لم يسمح المتصفح بالتشغيل التلقائي — اضغط زر التشغيل للمتابعة.');
-      });
-  };
-
   const togglePlay = () => {
-    if (isPlaying) {
-      stopPlayback();
-      return;
-    }
-    const targetV =
-      activeVerse >= startVerse && activeVerse <= endVerse ? activeVerse : startVerse;
-    playFromVerse(targetV, 1);
+    togglePassagePlay();
   };
-
-  useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.playbackRate = settings.playbackSpeed || 1;
-    }
-  }, [settings.playbackSpeed]);
 
   // Personal Voice Recording using browser MediaRecorder API
   const startVoiceRecording = async () => {
@@ -352,7 +239,6 @@ export const AudioRecitationView: React.FC = () => {
                       startVerse: 1,
                       endVerse: Math.min(maxV, 12),
                     });
-                    setActiveVerse(1);
                   }}
                   className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
                 >
@@ -376,7 +262,6 @@ export const AudioRecitationView: React.FC = () => {
                     const v = Math.max(1, Math.min(surahMeta.ayahCount, Number(e.target.value) || 1));
                     setStartVerse(v);
                     if (v > endVerse) setEndVerse(v);
-                    setActiveVerse(v);
                   }}
                   className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
                 />
@@ -492,9 +377,9 @@ export const AudioRecitationView: React.FC = () => {
                 </button>
 
                 {/* Playback Speed */}
-                <div className="flex items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2.5 py-1.5">
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2.5 py-1.5">
                   <span className="text-wird-muted">السرعة:</span>
-                  {SPEEDS.map((spd) => (
+                  {PLAYBACK_SPEEDS.map((spd) => (
                     <button
                       key={spd}
                       type="button"
@@ -535,14 +420,14 @@ export const AudioRecitationView: React.FC = () => {
             )}
           </section>
 
-          {/* Passage Text Display */}
-          <section className="wird-card p-5 sm:p-7">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {/* Passage Text Display — Continuous Mushaf Flow (verses side-by-side; tap ﴿١﴾ to hear Sheikh!) */}
+          <section className="wird-card p-5 sm:p-8">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-wird-border pb-3">
               <h2 className="text-base font-bold text-wird-emerald">
                 سورة {surahMeta.nameArabic} — الآيات {toArabicDigits(startVerse)} إلى {toArabicDigits(endVerse)}
               </h2>
               <span className="text-xs text-wird-muted">
-                اضغط على رقم/بطاقة الآية لتشغيلها بصوت الشيخ، أو على كلمة واحدة لسماع نطقها فقط 🔊
+                اضغط على رقم الآية ﴿١﴾ لسماعها بصوت الشيخ، أو على أي كلمة لسماع نطقها فقط 🔊
               </span>
             </div>
 
@@ -563,34 +448,30 @@ export const AudioRecitationView: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {passageVerses.map((v) => {
-                  const isCurrent = v.number === activeVerse && isPlaying;
-                  return (
-                    <div
-                      key={v.number}
-                      onClick={() => playFromVerse(v.number, 1)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') playFromVerse(v.number, 1);
-                      }}
-                      className={`block w-full cursor-pointer rounded-xl border p-4 text-right transition ${
-                        isCurrent
-                          ? 'border-wird-emerald bg-wird-emeraldSoft/55'
-                          : 'border-wird-border/60 bg-wird-bg/60 hover:border-wird-emerald/40'
-                      }`}
-                    >
-                      <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                        <QuranVerseText
-                          surahNumber={surahMeta.number}
-                          verseNumber={v.number}
-                          plainText={v.text}
-                        />
-                      </p>
-                    </div>
-                  );
-                })}
+              <div className="rounded-2xl border border-wird-border/70 bg-wird-bg p-4 sm:p-7">
+                {surahMeta.bismillah && startVerse === 1 && (
+                  <p className="quran-text mb-5 text-center text-2xl text-wird-emerald">
+                    {surahMeta.bismillah}
+                  </p>
+                )}
+                <div className={`quran-text ${fontSizeClass} text-justify leading-[2.55] text-wird-text`}>
+                  {passageVerses.map((v) => {
+                    const isCurrent = v.number === activeVerse && isPlaying;
+                    return (
+                      <React.Fragment key={v.number}>
+                        <span className={`inline transition ${isCurrent ? 'ayah-inline-playing' : ''}`}>
+                          <QuranVerseText
+                            surahNumber={surahMeta.number}
+                            verseNumber={v.number}
+                            plainText={v.text}
+                            isAyahPlaying={isCurrent}
+                            onAyahNumberClick={(vNum) => toggleSingleAyah(vNum)}
+                          />
+                        </span>{' '}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </section>

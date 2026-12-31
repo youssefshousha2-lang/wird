@@ -19,6 +19,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
+import { COLOR_THEMES } from '../data/colorThemes';
 import { WirdLogoMark } from './WirdLogoMark';
 import type { AppView } from '../types/models';
 
@@ -141,7 +142,32 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             })}
           </nav>
 
-          <div className="border-t border-wird-border p-4">
+          <div className="space-y-2.5 border-t border-wird-border p-4">
+            {/* Quick Color Theme Swatches */}
+            <div className="flex items-center justify-between gap-1.5 rounded-xl bg-wird-surfaceAlt/60 px-3 py-2">
+              <span className="text-[11px] font-medium text-wird-muted">سمة اللون:</span>
+              <div className="flex items-center gap-1.5">
+                {COLOR_THEMES.map((ct) => {
+                  const active = (settings.colorTheme ?? 'emerald') === ct.id;
+                  return (
+                    <button
+                      key={ct.id}
+                      type="button"
+                      onClick={() => updateSettings({ colorTheme: ct.id })}
+                      className={`h-5 w-5 rounded-full border transition ${
+                        active
+                          ? 'scale-110 border-wird-gold ring-2 ring-wird-gold/45'
+                          : 'border-black/20 opacity-80 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: isDark ? ct.swatchDark : ct.swatchLight }}
+                      title={ct.nameArabic}
+                      aria-label={`سمة ${ct.nameArabic}`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between gap-2 rounded-xl bg-wird-surfaceAlt/70 px-3 py-2.5">
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold text-wird-text">{user?.name ?? 'المستخدم'}</p>
@@ -280,6 +306,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <Sparkles className="h-4 w-4" />
                     <span>{settings.tajweedMode ? 'التجويد: مفعّل' : 'التجويد: عادي'}</span>
                   </button>
+                </div>
+
+                {/* Quick Color Theme Swatches inside Mobile Drawer */}
+                <div className="mb-4 rounded-xl border border-wird-border bg-wird-surfaceAlt/60 p-2.5">
+                  <p className="mb-2 text-[11px] font-semibold text-wird-muted">سمة اللون</p>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {COLOR_THEMES.map((ct) => {
+                      const active = (settings.colorTheme ?? 'emerald') === ct.id;
+                      const shortName =
+                        ct.id === 'emerald'
+                          ? 'أخضر'
+                          : ct.id === 'blue'
+                          ? 'أزرق'
+                          : ct.id === 'crimson'
+                          ? 'أحمر'
+                          : 'أسود';
+                      return (
+                        <button
+                          key={ct.id}
+                          type="button"
+                          onClick={() => updateSettings({ colorTheme: ct.id })}
+                          className={`flex flex-col items-center gap-1 rounded-lg border py-1.5 text-[11px] font-semibold transition ${
+                            active
+                              ? 'border-wird-emerald bg-wird-surface text-wird-emerald shadow-sm'
+                              : 'border-transparent text-wird-muted hover:bg-wird-surface/60'
+                          }`}
+                        >
+                          <span
+                            className="h-5 w-5 rounded-full border border-black/20"
+                            style={{ backgroundColor: isDark ? ct.swatchDark : ct.swatchLight }}
+                          />
+                          <span>{shortName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="gold-hairline mb-3" />

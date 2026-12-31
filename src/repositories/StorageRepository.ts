@@ -67,6 +67,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   preferredReciterId: 'husary',
   playbackSpeed: 1,
   theme: 'light',
+  colorTheme: 'emerald',
   reminderEnabled: false,
   reminderTime: '06:30',
   quranFontSize: 'large',

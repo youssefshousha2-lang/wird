@@ -153,6 +153,10 @@ interface QuranVerseTextProps {
   /** Optional comparison verse text for Mutashabihat word-diff highlighting while keeping Tajweed colors */
   diffAgainstText?: string;
   diffHighlightClass?: string;
+  /** Optional click handler on the verse end medallion ﴿١﴾ to hear that exact ayah from the Sheikh */
+  onAyahNumberClick?: (verseNumber: number) => void;
+  /** Highlights the verse end medallion when this ayah is currently being recited by the Sheikh */
+  isAyahPlaying?: boolean;
 }
 
 export const QuranVerseText: React.FC<QuranVerseTextProps> = ({
@@ -165,6 +169,8 @@ export const QuranVerseText: React.FC<QuranVerseTextProps> = ({
   sliceMode,
   diffAgainstText,
   diffHighlightClass = 'rounded bg-wird-goldSoft/80 px-1 underline decoration-wird-gold decoration-2 underline-offset-8',
+  onAyahNumberClick,
+  isAyahPlaying = false,
 }) => {
   const { settings, quranTajweed } = useWird();
   const useTajweed = forceTajweed ?? settings.tajweedMode;
@@ -256,11 +262,33 @@ export const QuranVerseText: React.FC<QuranVerseTextProps> = ({
           </React.Fragment>
         );
       })}
-      {showEndMark && (
-        <span className="ayah-end-mark" aria-hidden="true">
-          ﴿{toArabicDigits(verseNumber)}﴾
-        </span>
-      )}
+      {showEndMark &&
+        (onAyahNumberClick ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAyahNumberClick(verseNumber);
+            }}
+            className={`ayah-end-mark ayah-end-mark-btn ${isAyahPlaying ? 'ayah-end-mark-playing' : ''}`}
+            title={
+              isAyahPlaying
+                ? `إيقاف تلاوة الآية ${toArabicDigits(verseNumber)}`
+                : `اضغط لسماع الآية ${toArabicDigits(verseNumber)} بصوت الشيخ`
+            }
+            aria-label={
+              isAyahPlaying
+                ? `إيقاف تلاوة الآية ${toArabicDigits(verseNumber)}`
+                : `سماع الآية ${toArabicDigits(verseNumber)} بصوت الشيخ`
+            }
+          >
+            ﴿{toArabicDigits(verseNumber)}﴾
+          </button>
+        ) : (
+          <span className="ayah-end-mark" aria-hidden="true">
+            ﴿{toArabicDigits(verseNumber)}﴾
+          </span>
+        ))}
     </>
   );
 };

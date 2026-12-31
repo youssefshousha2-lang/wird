@@ -13,7 +13,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
-import { VERIFIED_RECITERS } from '../data/reciters';
+import { PLAYBACK_SPEEDS, VERIFIED_RECITERS } from '../data/reciters';
+import { COLOR_THEMES } from '../data/colorThemes';
 import { getSupabaseEnvStatus } from '../repositories/SupabaseRepository';
 import { getVerse } from '../services/quranService';
 import { QuranVerseText } from '../components/QuranVerseText';
@@ -195,6 +196,40 @@ export const SettingsView: React.FC = () => {
         </div>
 
         <div>
+          <p className="mb-2 text-xs font-medium text-wird-muted">سمة اللون المفضّلة:</p>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {COLOR_THEMES.map((ct) => {
+              const active = (settings.colorTheme ?? 'emerald') === ct.id;
+              return (
+                <button
+                  key={ct.id}
+                  type="button"
+                  onClick={() => updateSettings({ colorTheme: ct.id })}
+                  className={`flex items-center gap-2.5 rounded-xl border p-3 text-right transition ${
+                    active
+                      ? 'border-wird-emerald bg-wird-emeraldSoft/70 ring-1 ring-wird-emerald/40'
+                      : 'border-wird-border bg-wird-surface hover:border-wird-emerald/50'
+                  }`}
+                >
+                  <span
+                    className="h-7 w-7 shrink-0 rounded-full border border-black/15 shadow-sm"
+                    style={{
+                      background: `linear-gradient(135deg, ${ct.swatchLight} 50%, ${ct.swatchDark} 50%)`,
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <p className={`truncate text-xs font-bold ${active ? 'text-wird-emerald' : 'text-wird-text'}`}>
+                      {ct.nameArabic}
+                    </p>
+                    <p className="truncate text-[10px] text-wird-muted">{ct.subtitleArabic}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
           <p className="mb-2 text-xs font-medium text-wird-muted">وضع التجويد الملوّن (مصحف التجويد):</p>
           <div className="grid grid-cols-2 gap-2.5 sm:max-w-md">
             <button
@@ -281,24 +316,49 @@ export const SettingsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Preferred Reciter & Reminder */}
+      {/* Preferred Reciter, Speed & Reminder */}
       <section className="wird-card space-y-5 p-5 sm:p-6">
         <h2 className="text-base font-bold text-wird-text">التلاوة والتذكير اليومي</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-xs">
-            <span className="mb-1.5 block font-medium text-wird-muted">القارئ الافتراضي</span>
-            <select
-              value={settings.preferredReciterId}
-              onChange={(e) => updateSettings({ preferredReciterId: e.target.value })}
-              className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
-            >
-              {VERIFIED_RECITERS.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.nameArabic} — {r.styleArabic}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="space-y-3">
+            <label className="block text-xs">
+              <span className="mb-1.5 block font-medium text-wird-muted">القارئ الافتراضي</span>
+              <select
+                value={settings.preferredReciterId}
+                onChange={(e) => updateSettings({ preferredReciterId: e.target.value })}
+                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
+              >
+                {VERIFIED_RECITERS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.nameArabic} — {r.styleArabic}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-wird-muted">
+                سرعة التلاوة الافتراضية
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {PLAYBACK_SPEEDS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => updateSettings({ playbackSpeed: spd })}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      settings.playbackSpeed === spd
+                        ? 'border-wird-emerald bg-wird-emerald text-white'
+                        : 'border-wird-border bg-wird-surface text-wird-muted hover:border-wird-emerald hover:text-wird-text'
+                    }`}
+                    dir="ltr"
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
           <div className="rounded-xl border border-wird-border bg-wird-surfaceAlt/50 p-3.5">
             <div className="flex items-center justify-between">
