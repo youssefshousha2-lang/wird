@@ -1,0 +1,8 @@
+node_modules/
+dist/
+launcher/wird-assets.zip
+WIRD.exe
+WIRD-Web-Deploy.zip
+*.local
+.DS_Store
+Thumbs.db

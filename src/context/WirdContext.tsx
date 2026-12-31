@@ -1,0 +1,841 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createLabeledDemoBackup } from '../data/demoData';
+import { IndexedDBRepository } from '../repositories/IndexedDBRepository';
+import { DEFAULT_USER_SETTINGS, type StorageRepository } from '../repositories/StorageRepository';
+import {
+  getLocalDateKey,
+  loadQuranMeta,
+  loadQuranTajweed,
+  loadQuranUthmani,
+} from '../services/quranService';
+import {
+  buildDailySessionPlan,
+  calculateStreak,
+  evaluateFlashcardReview,
+  rescheduleFlashcard,
+  syncFlashcardsForPassages,
+  type DailySessionPlan,
+  type SRSUpdateResult,
+} from '../services/srsEngine';
+import type {
+  AppView,
+  BackupPayload,
+  Bookmark,
+  CardType,
+  ErrorCategory,
+  ErrorNote,
+  Flashcard,
+  MemorizationStatus,
+  MemorizedPassage,
+  QuranMetaDataset,
+  QuranTajweedDataset,
+  QuranUthmaniDataset,
+  RecallRating,
+  ReviewSession,
+  SavedSessionProgress,
+  User,
+  UserSettings,
+} from '../types/models';
+
+export interface LibraryNavigationTarget {
+  surahNumber: number;
+  verseNumber?: number;
+}
+
+export interface AudioNavigationTarget {
+  surahNumber: number;
+  startVerse: number;
+  endVerse: number;
+}
+
+interface WirdContextValue {
+  // Loading & Quran Datasets
+  isLoading: boolean;
+  loadError: string | null;
+  quranMeta: QuranMetaDataset | null;
+  quranUthmani: QuranUthmaniDataset | null;
+  quranTajweed: QuranTajweedDataset | null;
+  tajweedLoading: boolean;
+
+  // Navigation
+  activeView: AppView;
+  setActiveView: (view: AppView) => void;
+  libraryTarget: LibraryNavigationTarget | null;
+  openInLibrary: (surahNumber: number, verseNumber?: number) => void;
+  audioTarget: AudioNavigationTarget | null;
+  openInAudio: (surahNumber: number, startVerse: number, endVerse?: number) => void;
+  flashcardFilterPreset: 'all' | 'due' | 'weak' | CardType;
+  openFlashcardsWithFilter: (preset: 'all' | 'due' | 'weak' | CardType) => void;
+
+  // Persistent State
+  user: User | null;
+  settings: UserSettings;
+  passages: MemorizedPassage[];
+  flashcards: Flashcard[];
+  sessions: ReviewSession[];
+  errorNotes: ErrorNote[];
+  bookmarks: Bookmark[];
+  activeSession: SavedSessionProgress | null;
+  lastSavedAt: string | null;
+
+  // Computed Summaries
+  dailyPlan: DailySessionPlan | null;
+  streakDays: number;
+  todayMinutesCompleted: number;
+  memorizedStats: {
+    surahsCount: number;
+    versesCount: number;
+    totalQuranVerses: number;
+  };
+
+  // Actions
+  completeOnboarding: (payload: {
+    name: string;
+    dailyGoalMinutes: number;
+    initialPassages: Array<{
+      surahNumber: number;
+      startVerse: number;
+      endVerse: number;
+      memorizationStatus: MemorizationStatus;
+    }>;
+    startSessionImmediately: boolean;
+  }) => Promise<void>;
+  loadDemoData: () => Promise<void>;
+  updateUserProfile: (patch: Partial<Pick<User, 'name' | 'dailyGoalMinutes'>>) => Promise<void>;
+  updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
+
+  upsertPassage: (input: {
+    id?: string;
+    surahNumber: number;
+    startVerse: number;
+    endVerse: number;
+    memorizationStatus: MemorizationStatus;
+    confidenceLevel?: number;
+  }) => Promise<void>;
+  removePassage: (id: string) => Promise<void>;
+
+  rateFlashcard: (
+    cardId: string,
+    rating: RecallRating,
+    personalNote?: string
+  ) => Promise<SRSUpdateResult | null>;
+  updateFlashcardNote: (cardId: string, note: string) => Promise<void>;
+  manualRescheduleCard: (cardId: string, nextReviewDateIso: string) => Promise<void>;
+  createCustomFlashcard: (input: {
+    surahNumber: number;
+    verseNumber: number;
+    endVerseNumber?: number;
+    compareSurahNumber?: number;
+    compareVerseNumber?: number;
+    cardType: CardType;
+    personalNote?: string;
+  }) => Promise<Flashcard>;
+
+  saveActiveSessionProgress: (progress: SavedSessionProgress | null) => Promise<void>;
+  finishReviewSession: (session: ReviewSession) => Promise<void>;
+
+  addOrIncrementErrorNote: (input: {
+    surahNumber: number;
+    verseNumber: number;
+    compareSurahNumber?: number;
+    compareVerseNumber?: number;
+    category: ErrorCategory;
+    note: string;
+    summary?: string;
+  }) => Promise<ErrorNote>;
+  updateErrorNote: (note: ErrorNote) => Promise<void>;
+  removeErrorNote: (id: string) => Promise<void>;
+
+  toggleBookmark: (surahNumber: number, verseNumber: number, label?: string) => Promise<void>;
+
+  exportDataBackup: () => Promise<BackupPayload>;
+  importDataBackup: (payload: BackupPayload) => Promise<void>;
+  resetAllData: () => Promise<void>;
+}
+
+const WirdContext = createContext<WirdContextValue | null>(null);
+
+const defaultRepository: StorageRepository = new IndexedDBRepository();
+
+function applyThemeToDocument(theme: UserSettings['theme']) {
+  const root = document.documentElement;
+  try {
+    localStorage.setItem('wird-theme', theme);
+  } catch {
+    // ignore storage errors
+  }
+  const shouldDark =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  if (shouldDark) root.classList.add('dark');
+  else root.classList.remove('dark');
+}
+
+export const WirdProvider: React.FC<{
+  children: React.ReactNode;
+  repository?: StorageRepository;
+}> = ({ children, repository = defaultRepository }) => {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [quranMeta, setQuranMeta] = useState<QuranMetaDataset | null>(null);
+  const [quranUthmani, setQuranUthmani] = useState<QuranUthmaniDataset | null>(null);
+  const [quranTajweed, setQuranTajweed] = useState<QuranTajweedDataset | null>(null);
+  const [tajweedLoading, setTajweedLoading] = useState(false);
+
+  const [activeView, setActiveView] = useState<AppView>('dashboard');
+  const [libraryTarget, setLibraryTarget] = useState<LibraryNavigationTarget | null>(null);
+  const [audioTarget, setAudioTarget] = useState<AudioNavigationTarget | null>(null);
+  const [flashcardFilterPreset, setFlashcardFilterPreset] = useState<
+    'all' | 'due' | 'weak' | CardType
+  >('due');
+
+  const [user, setUser] = useState<User | null>(null);
+  const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
+  const [passages, setPassages] = useState<MemorizedPassage[]>([]);
+  const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
+  const [sessions, setSessions] = useState<ReviewSession[]>([]);
+  const [errorNotes, setErrorNotes] = useState<ErrorNote[]>([]);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [activeSession, setActiveSession] = useState<SavedSessionProgress | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+
+  const touchSaved = useCallback(() => setLastSavedAt(new Date().toISOString()), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function boot() {
+      try {
+        const [meta, uthmani, snapshot] = await Promise.all([
+          loadQuranMeta(),
+          loadQuranUthmani(),
+          repository.loadAll(),
+        ]);
+        if (cancelled) return;
+        setQuranMeta(meta);
+        setQuranUthmani(uthmani);
+        setUser(snapshot.user);
+        setSettings(snapshot.settings);
+        setPassages(snapshot.passages);
+        setFlashcards(snapshot.flashcards);
+        setSessions(snapshot.sessions);
+        setErrorNotes(snapshot.errorNotes);
+        setBookmarks(snapshot.bookmarks);
+        setActiveSession(snapshot.activeSession);
+        applyThemeToDocument(snapshot.settings.theme);
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : 'حدث خطأ أثناء تحميل بيانات المصحف.');
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+    boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [repository]);
+
+  useEffect(() => {
+    applyThemeToDocument(settings.theme);
+  }, [settings.theme]);
+
+  // Lazily load verified Tajweed dataset when Tajweed Mode is enabled
+  useEffect(() => {
+    if (!settings.tajweedMode || quranTajweed) return;
+    let cancelled = false;
+    setTajweedLoading(true);
+    loadQuranTajweed()
+      .then((data) => {
+        if (!cancelled) setQuranTajweed(data);
+      })
+      .catch(() => {
+        // Fallback smoothly to plain Uthmani text if offline before first cache
+      })
+      .finally(() => {
+        if (!cancelled) setTajweedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [quranTajweed, settings.tajweedMode]);
+
+  const openInLibrary = useCallback((surahNumber: number, verseNumber?: number) => {
+    setLibraryTarget({ surahNumber, verseNumber });
+    setActiveView('library');
+  }, []);
+
+  const openInAudio = useCallback((surahNumber: number, startVerse: number, endVerse?: number) => {
+    setAudioTarget({
+      surahNumber,
+      startVerse,
+      endVerse: endVerse ?? startVerse,
+    });
+    setActiveView('audio');
+  }, []);
+
+  const openFlashcardsWithFilter = useCallback((preset: 'all' | 'due' | 'weak' | CardType) => {
+    setFlashcardFilterPreset(preset);
+    setActiveView('flashcards');
+  }, []);
+
+  const completeOnboarding = useCallback(
+    async (payload: {
+      name: string;
+      dailyGoalMinutes: number;
+      initialPassages: Array<{
+        surahNumber: number;
+        startVerse: number;
+        endVerse: number;
+        memorizationStatus: MemorizationStatus;
+      }>;
+      startSessionImmediately: boolean;
+    }) => {
+      if (!quranMeta) return;
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const newUser: User = {
+        id: 'local-user-1',
+        name: payload.name.trim() || 'حافظ القرآن',
+        dailyGoalMinutes: Math.max(10, Math.min(120, payload.dailyGoalMinutes || 30)),
+        createdAt: nowIso,
+        onboardingCompleted: true,
+        isDemoMode: false,
+      };
+
+      const newPassages: MemorizedPassage[] = payload.initialPassages.map((p) => ({
+        id: `passage-${p.surahNumber}-${p.startVerse}-${p.endVerse}`,
+        surahNumber: p.surahNumber,
+        startVerse: p.startVerse,
+        endVerse: p.endVerse,
+        memorizationStatus: p.memorizationStatus,
+        confidenceLevel: p.memorizationStatus === 'memorized' ? 4 : 2,
+        lastReviewedAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }));
+
+      const generatedCards = syncFlashcardsForPassages(newPassages, [], quranMeta, now);
+
+      await repository.clearAll();
+      await repository.saveUser(newUser);
+      await repository.saveSettings(settings);
+      if (newPassages.length > 0) await repository.savePassagesBulk(newPassages);
+      if (generatedCards.length > 0) await repository.saveFlashcardsBulk(generatedCards);
+
+      setUser(newUser);
+      setPassages(newPassages);
+      setFlashcards(generatedCards);
+      setSessions([]);
+      setErrorNotes([]);
+      setBookmarks([]);
+      setActiveSession(null);
+      touchSaved();
+      setActiveView(payload.startSessionImmediately && generatedCards.length > 0 ? 'session' : 'dashboard');
+    },
+    [quranMeta, repository, settings, touchSaved]
+  );
+
+  const loadDemoData = useCallback(async () => {
+    if (!quranMeta) return;
+    const demoBackup = createLabeledDemoBackup(quranMeta, new Date());
+    const snap = await repository.importBackup(demoBackup);
+    setUser(snap.user);
+    setSettings(snap.settings);
+    setPassages(snap.passages);
+    setFlashcards(snap.flashcards);
+    setSessions(snap.sessions);
+    setErrorNotes(snap.errorNotes);
+    setBookmarks(snap.bookmarks);
+    setActiveSession(null);
+    touchSaved();
+    setActiveView('dashboard');
+  }, [quranMeta, repository, touchSaved]);
+
+  const updateUserProfile = useCallback(
+    async (patch: Partial<Pick<User, 'name' | 'dailyGoalMinutes'>>) => {
+      if (!user) return;
+      const updated: User = { ...user, ...patch };
+      await repository.saveUser(updated);
+      setUser(updated);
+      touchSaved();
+    },
+    [repository, touchSaved, user]
+  );
+
+  const updateSettings = useCallback(
+    async (patch: Partial<UserSettings>) => {
+      const updated: UserSettings = {
+        ...settings,
+        ...patch,
+        id: 'default',
+        updatedAt: new Date().toISOString(),
+      };
+      await repository.saveSettings(updated);
+      setSettings(updated);
+      touchSaved();
+    },
+    [repository, settings, touchSaved]
+  );
+
+  const upsertPassage = useCallback(
+    async (input: {
+      id?: string;
+      surahNumber: number;
+      startVerse: number;
+      endVerse: number;
+      memorizationStatus: MemorizationStatus;
+      confidenceLevel?: number;
+    }) => {
+      if (!quranMeta) return;
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const existing = passages.find(
+        (p) =>
+          (input.id && p.id === input.id) ||
+          (p.surahNumber === input.surahNumber &&
+            p.startVerse === input.startVerse &&
+            p.endVerse === input.endVerse)
+      );
+
+      let nextPassages: MemorizedPassage[];
+      if (input.memorizationStatus === 'not_memorized' && existing) {
+        await repository.deletePassage(existing.id);
+        nextPassages = passages.filter((p) => p.id !== existing.id);
+      } else {
+        const passage: MemorizedPassage = {
+          id: existing?.id ?? `passage-${input.surahNumber}-${input.startVerse}-${input.endVerse}-${Date.now()}`,
+          surahNumber: input.surahNumber,
+          startVerse: input.startVerse,
+          endVerse: input.endVerse,
+          memorizationStatus: input.memorizationStatus,
+          confidenceLevel:
+            input.confidenceLevel ??
+            existing?.confidenceLevel ??
+            (input.memorizationStatus === 'memorized' ? 4 : 2),
+          lastReviewedAt: existing?.lastReviewedAt ?? null,
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+        await repository.savePassage(passage);
+        nextPassages = existing
+          ? passages.map((p) => (p.id === existing.id ? passage : p))
+          : [...passages, passage].sort(
+              (a, b) => a.surahNumber - b.surahNumber || a.startVerse - b.startVerse
+            );
+      }
+
+      const syncedCards = syncFlashcardsForPassages(nextPassages, flashcards, quranMeta, now);
+      await repository.saveFlashcardsBulk(syncedCards);
+
+      setPassages(nextPassages);
+      setFlashcards(syncedCards);
+      touchSaved();
+    },
+    [flashcards, passages, quranMeta, repository, touchSaved]
+  );
+
+  const removePassage = useCallback(
+    async (id: string) => {
+      await repository.deletePassage(id);
+      const nextPassages = passages.filter((p) => p.id !== id);
+      setPassages(nextPassages);
+      touchSaved();
+    },
+    [passages, repository, touchSaved]
+  );
+
+  const rateFlashcard = useCallback(
+    async (
+      cardId: string,
+      rating: RecallRating,
+      personalNote?: string
+    ): Promise<SRSUpdateResult | null> => {
+      const card = flashcards.find((c) => c.id === cardId);
+      if (!card) return null;
+      const now = new Date();
+      const result = evaluateFlashcardReview(card, rating, now);
+      const finalCard: Flashcard =
+        personalNote !== undefined
+          ? { ...result.updatedCard, personalNote }
+          : result.updatedCard;
+
+      await repository.saveFlashcard(finalCard);
+      setFlashcards((prev) => prev.map((c) => (c.id === cardId ? finalCard : c)));
+
+      // Also update matching passage lastReviewedAt cleanly
+      const matchingPassage = passages.find(
+        (p) =>
+          p.surahNumber === card.surahNumber &&
+          card.verseNumber >= p.startVerse &&
+          card.verseNumber <= p.endVerse
+      );
+      if (matchingPassage) {
+        const updatedPassage: MemorizedPassage = {
+          ...matchingPassage,
+          lastReviewedAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+          confidenceLevel:
+            rating === 'easy'
+              ? Math.min(5, matchingPassage.confidenceLevel + (matchingPassage.confidenceLevel < 4 ? 1 : 0))
+              : rating === 'again'
+              ? Math.max(1, matchingPassage.confidenceLevel - 1)
+              : matchingPassage.confidenceLevel,
+        };
+        await repository.savePassage(updatedPassage);
+        setPassages((prev) =>
+          prev.map((p) => (p.id === updatedPassage.id ? updatedPassage : p))
+        );
+      }
+
+      touchSaved();
+      return { ...result, updatedCard: finalCard };
+    },
+    [flashcards, passages, repository, touchSaved]
+  );
+
+  const updateFlashcardNote = useCallback(
+    async (cardId: string, note: string) => {
+      const card = flashcards.find((c) => c.id === cardId);
+      if (!card) return;
+      const updated: Flashcard = { ...card, personalNote: note };
+      await repository.saveFlashcard(updated);
+      setFlashcards((prev) => prev.map((c) => (c.id === cardId ? updated : c)));
+      touchSaved();
+    },
+    [flashcards, repository, touchSaved]
+  );
+
+  const manualRescheduleCard = useCallback(
+    async (cardId: string, nextReviewDateIso: string) => {
+      const card = flashcards.find((c) => c.id === cardId);
+      if (!card) return;
+      const updated = rescheduleFlashcard(card, nextReviewDateIso, new Date());
+      await repository.saveFlashcard(updated);
+      setFlashcards((prev) => prev.map((c) => (c.id === cardId ? updated : c)));
+      touchSaved();
+    },
+    [flashcards, repository, touchSaved]
+  );
+
+  const createCustomFlashcard = useCallback(
+    async (input: {
+      surahNumber: number;
+      verseNumber: number;
+      endVerseNumber?: number;
+      compareSurahNumber?: number;
+      compareVerseNumber?: number;
+      cardType: CardType;
+      personalNote?: string;
+    }): Promise<Flashcard> => {
+      const card: Flashcard = {
+        id: `fc-custom-${input.surahNumber}-${input.verseNumber}-${input.cardType}-${Date.now()}`,
+        surahNumber: input.surahNumber,
+        verseNumber: input.verseNumber,
+        endVerseNumber: input.endVerseNumber,
+        compareSurahNumber: input.compareSurahNumber,
+        compareVerseNumber: input.compareVerseNumber,
+        cardType: input.cardType,
+        difficulty: 3,
+        easeFactor: 2.2,
+        intervalDays: 0,
+        streak: 0,
+        nextReviewAt: new Date().toISOString(),
+        lastReviewedAt: null,
+        reviewCount: 0,
+        mistakeCount: 0,
+        personalNote: input.personalNote,
+      };
+      await repository.saveFlashcard(card);
+      setFlashcards((prev) => [card, ...prev]);
+      touchSaved();
+      return card;
+    },
+    [repository, touchSaved]
+  );
+
+  const saveActiveSessionProgress = useCallback(
+    async (progress: SavedSessionProgress | null) => {
+      await repository.saveActiveSession(progress);
+      setActiveSession(progress);
+      touchSaved();
+    },
+    [repository, touchSaved]
+  );
+
+  const finishReviewSession = useCallback(
+    async (session: ReviewSession) => {
+      await repository.saveSession(session);
+      await repository.saveActiveSession(null);
+      setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
+      setActiveSession(null);
+
+      // Update recitation passage lastReviewedAt if recitation was completed
+      if (session.recitationCompleted && session.recitationPassage) {
+        const { surahNumber, startVerse } = session.recitationPassage;
+        const match = passages.find(
+          (p) => p.surahNumber === surahNumber && startVerse >= p.startVerse && startVerse <= p.endVerse
+        );
+        if (match) {
+          const updated: MemorizedPassage = {
+            ...match,
+            lastReviewedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          await repository.savePassage(updated);
+          setPassages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        }
+      }
+      touchSaved();
+    },
+    [passages, repository, touchSaved]
+  );
+
+  const addOrIncrementErrorNote = useCallback(
+    async (input: {
+      surahNumber: number;
+      verseNumber: number;
+      compareSurahNumber?: number;
+      compareVerseNumber?: number;
+      category: ErrorCategory;
+      note: string;
+      summary?: string;
+    }): Promise<ErrorNote> => {
+      const nowIso = new Date().toISOString();
+      const existing = errorNotes.find(
+        (n) =>
+          n.surahNumber === input.surahNumber &&
+          n.verseNumber === input.verseNumber &&
+          n.category === input.category
+      );
+
+      let saved: ErrorNote;
+      if (existing) {
+        saved = {
+          ...existing,
+          note: input.note.trim() || existing.note,
+          compareSurahNumber: input.compareSurahNumber ?? existing.compareSurahNumber,
+          compareVerseNumber: input.compareVerseNumber ?? existing.compareVerseNumber,
+          mistakeCount: existing.mistakeCount + 1,
+          resolved: false,
+          history: [
+            {
+              timestamp: nowIso,
+              action: 'mistake_logged',
+              summary: input.summary ?? 'تكرار خطأ أثناء المراجعة',
+            },
+            ...existing.history,
+          ],
+          updatedAt: nowIso,
+        };
+      } else {
+        saved = {
+          id: `err-${input.surahNumber}-${input.verseNumber}-${Date.now()}`,
+          surahNumber: input.surahNumber,
+          verseNumber: input.verseNumber,
+          compareSurahNumber: input.compareSurahNumber,
+          compareVerseNumber: input.compareVerseNumber,
+          category: input.category,
+          note: input.note.trim() || 'موضع يحتاج مراجعة وتثبيتاً إضافياً.',
+          mistakeCount: 1,
+          resolved: false,
+          history: [
+            {
+              timestamp: nowIso,
+              action: 'mistake_logged',
+              summary: input.summary ?? 'تسجيل موضع جديد في دفتر الأخطاء',
+            },
+          ],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+
+      await repository.saveErrorNote(saved);
+      setErrorNotes((prev) =>
+        existing
+          ? prev.map((n) => (n.id === saved.id ? saved : n))
+          : [saved, ...prev]
+      );
+      touchSaved();
+      return saved;
+    },
+    [errorNotes, repository, touchSaved]
+  );
+
+  const updateErrorNote = useCallback(
+    async (note: ErrorNote) => {
+      const updated: ErrorNote = { ...note, updatedAt: new Date().toISOString() };
+      await repository.saveErrorNote(updated);
+      setErrorNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      touchSaved();
+    },
+    [repository, touchSaved]
+  );
+
+  const removeErrorNote = useCallback(
+    async (id: string) => {
+      await repository.deleteErrorNote(id);
+      setErrorNotes((prev) => prev.filter((n) => n.id !== id));
+      touchSaved();
+    },
+    [repository, touchSaved]
+  );
+
+  const toggleBookmark = useCallback(
+    async (surahNumber: number, verseNumber: number, label?: string) => {
+      const existing = bookmarks.find(
+        (b) => b.surahNumber === surahNumber && b.verseNumber === verseNumber
+      );
+      if (existing) {
+        await repository.deleteBookmark(existing.id);
+        setBookmarks((prev) => prev.filter((b) => b.id !== existing.id));
+      } else {
+        const bm: Bookmark = {
+          id: `bm-${surahNumber}-${verseNumber}`,
+          surahNumber,
+          verseNumber,
+          label,
+          createdAt: new Date().toISOString(),
+        };
+        await repository.saveBookmark(bm);
+        setBookmarks((prev) =>
+          [...prev, bm].sort((a, b) => a.surahNumber - b.surahNumber || a.verseNumber - b.verseNumber)
+        );
+      }
+      touchSaved();
+    },
+    [bookmarks, repository, touchSaved]
+  );
+
+  const exportDataBackup = useCallback(async (): Promise<BackupPayload> => {
+    return repository.exportBackup(quranMeta?.source.editionId ?? 'tanzil-uthmani-v1.1');
+  }, [quranMeta, repository]);
+
+  const importDataBackup = useCallback(
+    async (payload: BackupPayload) => {
+      const snap = await repository.importBackup(payload);
+      setUser(snap.user);
+      setSettings(snap.settings);
+      setPassages(snap.passages);
+      setFlashcards(snap.flashcards);
+      setSessions(snap.sessions);
+      setErrorNotes(snap.errorNotes);
+      setBookmarks(snap.bookmarks);
+      setActiveSession(snap.activeSession);
+      touchSaved();
+    },
+    [repository, touchSaved]
+  );
+
+  const resetAllData = useCallback(async () => {
+    await repository.clearAll();
+    setUser(null);
+    setPassages([]);
+    setFlashcards([]);
+    setSessions([]);
+    setErrorNotes([]);
+    setBookmarks([]);
+    setActiveSession(null);
+    setActiveView('dashboard');
+    touchSaved();
+  }, [repository, touchSaved]);
+
+  const dailyPlan = useMemo(() => {
+    if (!user || !quranUthmani) return null;
+    return buildDailySessionPlan(
+      user.dailyGoalMinutes,
+      passages,
+      flashcards,
+      errorNotes,
+      quranUthmani
+    );
+  }, [errorNotes, flashcards, passages, quranUthmani, user]);
+
+  const todayKey = getLocalDateKey();
+
+  const streakDays = useMemo(() => calculateStreak(sessions, todayKey), [sessions, todayKey]);
+
+  const todayMinutesCompleted = useMemo(() => {
+    return sessions
+      .filter((s) => s.date === todayKey)
+      .reduce((acc, s) => acc + s.durationMinutes, 0);
+  }, [sessions, todayKey]);
+
+  const memorizedStats = useMemo(() => {
+    const active = passages.filter((p) => p.memorizationStatus !== 'not_memorized');
+    const surahVerseSets = new Map<number, Set<number>>();
+    for (const p of active) {
+      const set = surahVerseSets.get(p.surahNumber) ?? new Set<number>();
+      for (let v = p.startVerse; v <= p.endVerse; v++) set.add(v);
+      surahVerseSets.set(p.surahNumber, set);
+    }
+    let versesCount = 0;
+    for (const set of surahVerseSets.values()) versesCount += set.size;
+    return {
+      surahsCount: surahVerseSets.size,
+      versesCount,
+      totalQuranVerses: quranMeta?.source.totalVerses ?? 6236,
+    };
+  }, [passages, quranMeta]);
+
+  const value: WirdContextValue = {
+    isLoading,
+    loadError,
+    quranMeta,
+    quranUthmani,
+    quranTajweed,
+    tajweedLoading,
+    activeView,
+    setActiveView,
+    libraryTarget,
+    openInLibrary,
+    audioTarget,
+    openInAudio,
+    flashcardFilterPreset,
+    openFlashcardsWithFilter,
+    user,
+    settings,
+    passages,
+    flashcards,
+    sessions,
+    errorNotes,
+    bookmarks,
+    activeSession,
+    lastSavedAt,
+    dailyPlan,
+    streakDays,
+    todayMinutesCompleted,
+    memorizedStats,
+    completeOnboarding,
+    loadDemoData,
+    updateUserProfile,
+    updateSettings,
+    upsertPassage,
+    removePassage,
+    rateFlashcard,
+    updateFlashcardNote,
+    manualRescheduleCard,
+    createCustomFlashcard,
+    saveActiveSessionProgress,
+    finishReviewSession,
+    addOrIncrementErrorNote,
+    updateErrorNote,
+    removeErrorNote,
+    toggleBookmark,
+    exportDataBackup,
+    importDataBackup,
+    resetAllData,
+  };
+
+  return <WirdContext.Provider value={value}>{children}</WirdContext.Provider>;
+};
+
+export function useWird(): WirdContextValue {
+  const ctx = useContext(WirdContext);
+  if (!ctx) throw new Error('useWird must be used within WirdProvider');
+  return ctx;
+}

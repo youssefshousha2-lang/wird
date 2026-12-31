@@ -1,0 +1,118 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { VERIFIED_MUTASHABIHAT_PAIRS } from '../data/mutashabihat';
+import type { QuranMetaDataset, QuranUthmaniDataset } from '../types/models';
+
+const rootDir = path.resolve(__dirname, '..', '..');
+const rawXmlPath = path.join(rootDir, 'data-sources', 'tanzil', 'quran-uthmani.xml');
+const uthmaniJsonPath = path.join(rootDir, 'public', 'data', 'quran-uthmani.json');
+const metaJsonPath = path.join(rootDir, 'public', 'data', 'quran-meta.json');
+
+function sha256(str: string): string {
+  return crypto.createHash('sha256').update(str, 'utf8').digest('hex');
+}
+
+function unescapeXml(str: string): string {
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+describe('Verified Tanzil Quran Text Integrity', () => {
+  const rawXml = fs.readFileSync(rawXmlPath, 'utf8');
+  const uthmani = JSON.parse(fs.readFileSync(uthmaniJsonPath, 'utf8')) as QuranUthmaniDataset;
+  const meta = JSON.parse(fs.readFileSync(metaJsonPath, 'utf8')) as QuranMetaDataset;
+
+  it('contains exactly 114 surahs, 6,236 verses, 30 juzs, and 15 sajdas', () => {
+    expect(meta.surahs).toHaveLength(114);
+    expect(uthmani.surahs).toHaveLength(114);
+    expect(meta.juzs).toHaveLength(30);
+    expect(meta.sajdas).toHaveLength(15);
+
+    const totalVerses = uthmani.surahs.reduce((sum, s) => sum + s.verses.length, 0);
+    expect(totalVerses).toBe(6236);
+  });
+
+  it('preserves Tanzil copyright, edition, and SHA-256 checksums verbatim', () => {
+    expect(uthmani.source.sourceName).toBe('Tanzil Project');
+    expect(uthmani.source.sourceUrl).toBe('https://tanzil.net');
+    expect(uthmani.source.license).toContain('Creative Commons Attribution 3.0');
+    expect(uthmani.source.rawXmlSha256).toBe(sha256(rawXml));
+
+    const canonical = uthmani.surahs
+      .flatMap((s) => s.verses.map((v) => `${s.number}:${v.number}|${v.text}`))
+      .join('\n');
+    expect(uthmani.source.canonicalVersesSha256).toBe(sha256(canonical));
+  });
+
+  it('matches every single verse character-for-character against raw Tanzil XML (zero alteration)', () => {
+    const suraRegex = /<sura\s+index="(\d+)"[^>]*>([\s\S]*?)<\/sura>/g;
+    let suraMatch: RegExpExecArray | null;
+    let checkedVerses = 0;
+
+    while ((suraMatch = suraRegex.exec(rawXml)) !== null) {
+      const surahNum = Number(suraMatch[1]);
+      const compiledSurah = uthmani.surahs[surahNum - 1];
+      expect(compiledSurah.number).toBe(surahNum);
+
+      const ayaRegex = /<aya\s+index="(\d+)"\s+text="([^"]*)"/g;
+      let ayaMatch: RegExpExecArray | null;
+      while ((ayaMatch = ayaRegex.exec(suraMatch[2])) !== null) {
+        const ayaNum = Number(ayaMatch[1]);
+        const rawText = unescapeXml(ayaMatch[2]);
+        const compiledVerse = compiledSurah.verses[ayaNum - 1];
+        expect(compiledVerse.number).toBe(ayaNum);
+        expect(compiledVerse.text).toBe(rawText);
+        checkedVerses += 1;
+      }
+    }
+
+    expect(checkedVerses).toBe(6236);
+  });
+
+  it('separates Bismillah properly for Al-Fatihah (ayah 1), At-Tawbah (none), and other surahs', () => {
+    // Al-Fatihah: ayah 1 IS Bismillah, no separate header bismillah
+    expect(uthmani.surahs[0].bismillah).toBeNull();
+    expect(uthmani.surahs[0].verses[0].text).toContain('بِسْمِ');
+    // Al-Baqarah: header bismillah present, ayah 1 is verbatim الٓمٓ
+    expect(uthmani.surahs[1].bismillah).toBeTruthy();
+    expect(uthmani.surahs[1].verses[0].text).toBe('الٓمٓ');
+    // At-Tawbah (9): no bismillah
+    expect(uthmani.surahs[8].bismillah).toBeNull();
+  });
+
+  it('validates all Mutashabihat reference coordinates against real verses in Tanzil', () => {
+    for (const pair of VERIFIED_MUTASHABIHAT_PAIRS) {
+      const surahA = uthmani.surahs[pair.surahA - 1];
+      const surahB = uthmani.surahs[pair.surahB - 1];
+      expect(surahA).toBeDefined();
+      expect(surahB).toBeDefined();
+      expect(surahA.verses[pair.verseA - 1]).toBeDefined();
+      expect(surahB.verses[pair.verseB - 1]).toBeDefined();
+    }
+  });
+
+  it('validates compiled Uthmani Tajweed dataset parity (114 surahs, 6,236 verses, clean markup)', () => {
+    const tajweedPath = path.join(rootDir, 'public', 'data', 'quran-tajweed.json');
+    const tajweed = JSON.parse(fs.readFileSync(tajweedPath, 'utf8'));
+    expect(tajweed.surahs).toHaveLength(114);
+    const total = tajweed.surahs.reduce((sum: number, s: { verses: string[] }) => sum + s.verses.length, 0);
+    expect(total).toBe(6236);
+    expect(tajweed.source.ruleClasses.length).toBeGreaterThanOrEqual(15);
+
+    for (let i = 0; i < 114; i++) {
+      expect(tajweed.surahs[i].verses).toHaveLength(meta.surahs[i].ayahCount);
+      for (const verseMarkup of tajweed.surahs[i].verses as string[]) {
+        const plain = verseMarkup
+          .replace(/<tajweed\s+class=["']?[a-z0-9_]+["']?\s*>/gi, '')
+          .replace(/<\/tajweed>/gi, '');
+        expect(plain).not.toMatch(/[<>]/);
+      }
+    }
+  });
+});
