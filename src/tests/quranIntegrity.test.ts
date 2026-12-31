@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { VERIFIED_MUTASHABIHAT_PAIRS } from '../data/mutashabihat';
+import { buildSurahAudioUrl, buildVerseAudioUrl, getReciterById } from '../data/reciters';
 import { getSurahMushafPages } from '../services/quranService';
 import { computeWbwAudioIndices } from '../services/wordAudioService';
 import type { QuranMetaDataset, QuranUthmaniDataset } from '../types/models';
@@ -162,5 +163,34 @@ describe('Verified Tanzil Quran Text Integrity', () => {
       }
     }
     expect(timedCount).toBe(6236);
+  });
+
+  it('validates Sheikh Muhammad Al-Luhaidan timings (6,236/6,236) and Yasser Al-Dosari / Al-Hudhaify ayah-by-ayah URLs', () => {
+    const timingsPath = path.join(rootDir, 'public', 'data', 'muhammad-luhaidan-timings.json');
+    const timings = JSON.parse(fs.readFileSync(timingsPath, 'utf8'));
+    expect(timings.surahs).toHaveLength(114);
+    let timedCount = 0;
+    for (let i = 0; i < 114; i++) {
+      expect(timings.surahs[i]).toHaveLength(meta.surahs[i].ayahCount);
+      for (const pair of timings.surahs[i] as Array<[number, number]>) {
+        expect(Array.isArray(pair)).toBe(true);
+        expect(pair[1]).toBeGreaterThan(pair[0]);
+        timedCount += 1;
+      }
+    }
+    expect(timedCount).toBe(6236);
+
+    expect(getReciterById('luhaidan').granularity).toBe('timed_surah');
+    expect(buildSurahAudioUrl('luhaidan', 78)).toBe(
+      'https://cdn.mp3quran.net/audio/muhammad-luhaidan/r1/078.mp3'
+    );
+    expect(getReciterById('yasser_dosari').granularity).toBe('ayah');
+    expect(buildVerseAudioUrl('yasser_dosari', 78, 1)).toBe(
+      'https://everyayah.com/data/Yasser_Ad-Dussary_128kbps/078001.mp3'
+    );
+    expect(getReciterById('hudhaify').granularity).toBe('ayah');
+    expect(buildVerseAudioUrl('hudhaify', 67, 1)).toBe(
+      'https://everyayah.com/data/Hudhaify_128kbps/067001.mp3'
+    );
   });
 });
