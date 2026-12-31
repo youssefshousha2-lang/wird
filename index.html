@@ -25,21 +25,23 @@
       (function () {
         try {
           var saved = localStorage.getItem('wird-theme');
+          var color = localStorage.getItem('wird-color-theme') || 'emerald';
+          document.documentElement.setAttribute('data-color-theme', color);
           var dark =
             saved === 'dark' ||
             ((!saved || saved === 'system') &&
               window.matchMedia &&
               window.matchMedia('(prefers-color-scheme: dark)').matches);
-          if (dark) {
-            document.documentElement.classList.add('dark');
-            var tm = document.querySelector('meta[name="theme-color"]');
-            if (tm) tm.setAttribute('content', '#0C1210');
-          }
+          var lightBgs = { emerald: '#FAF8F3', blue: '#F6F8FC', crimson: '#FBF7F7', black: '#F6F6F5' };
+          var darkBgs = { emerald: '#0C1210', blue: '#0B1019', crimson: '#140D0F', black: '#000000' };
+          if (dark) document.documentElement.classList.add('dark');
+          var tm = document.querySelector('meta[name="theme-color"]');
+          if (tm) tm.setAttribute('content', (dark ? darkBgs[color] : lightBgs[color]) || '#FAF8F3');
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="./assets/index-aw3j5zMI.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-tmMocco_.css">
+    <script type="module" crossorigin src="./assets/index-DAnkWtM-.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-C3mxk7fH.css">
   </head>
   <body class="bg-wird-bg text-wird-text font-sans antialiased selection:bg-wird-emeraldSoft selection:text-wird-emerald">
     <div id="root"></div>
