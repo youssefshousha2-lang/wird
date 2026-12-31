@@ -75,7 +75,7 @@ export const OnboardingWizard: React.FC = () => {
     });
   };
 
-  const applyPresetRange = (fromSurah: number, toSurah: number) => {
+  const applyPresetRange = (fromSurah: number, toSurah: number, status: MemorizationStatus = 'memorized') => {
     setSelectedMap((prev) => {
       const next = { ...prev };
       for (const s of surahs) {
@@ -84,12 +84,27 @@ export const OnboardingWizard: React.FC = () => {
             surahNumber: s.number,
             startVerse: 1,
             endVerse: s.ayahCount,
-            memorizationStatus: 'memorized',
+            memorizationStatus: status,
           };
         }
       }
       return next;
     });
+  };
+
+  const isFullQuranSelected = surahs.length > 0 && selectedList.length === surahs.length;
+
+  const selectFullQuran = (status: MemorizationStatus = 'memorized') => {
+    const next: Record<number, SelectedSurahDraft> = {};
+    for (const s of surahs) {
+      next[s.number] = {
+        surahNumber: s.number,
+        startVerse: 1,
+        endVerse: s.ayahCount,
+        memorizationStatus: status,
+      };
+    }
+    setSelectedMap(next);
   };
 
   const updateDraftRange = (
@@ -186,8 +201,10 @@ export const OnboardingWizard: React.FC = () => {
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-wird-muted">
                   صُمّم تطبيق <strong className="text-wird-text">وِرد</strong> لتحويل مراجعتك اليومية إلى عادة راسخة
-                  ومثمرة — دون تشتيت. بدلاً من القراءة العابرة فقط، يختبر التطبيق ذاكرتك بالاسترجاع النشط، يجدول الآيات
-                  وفق التكرار المتباعد الشفاف، ويرصد لك المواضع المتشابهة والأخطاء المتكررة.
+                  ومثمرة — سواء كنت تحفظ سوراً وأجزاءً محددة أو{' '}
+                  <strong className="text-wird-text">حافظاً للقرآن الكريم كاملاً</strong> وتريد برنامجاً منظّماً
+                  لتثبيته ومراجعته. يختبر التطبيق ذاكرتك بالاسترجاع النشط، ويجدول الآيات بالتكرار المتباعد الشفاف،
+                  ويرصد المتشابهات وأخطاء الحفظ والتجويد.
                 </p>
               </div>
 
@@ -212,13 +229,38 @@ export const OnboardingWizard: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
+              {/* Quick Entry Choice: Custom Selection OR Full Quran Hafiz */}
+              <div className="rounded-2xl border border-wird-emerald/25 bg-wird-emeraldSoft/35 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-sm font-bold text-wird-emerald">
+                      هل أنت حافظ للقرآن الكريم كاملاً (١١٤ سورة)؟
+                    </p>
+                    <p className="mt-0.5 text-xs text-wird-muted">
+                      يمكنك تحديد المصحف كاملاً (٦٬٢٣٦ آية) بضغطة واحدة والانتقال مباشرةً لاختيار وقتك اليومي.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectFullQuran('memorized');
+                      setStep(3);
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-wird-emerald bg-wird-surface px-4 py-2.5 text-xs font-bold text-wird-emerald shadow-sm transition hover:bg-wird-emerald hover:text-white"
+                  >
+                    <BookOpenCheck className="h-4 w-4" />
+                    <span>نعم، حافظ القرآن كاملاً</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
                 <button
                   type="button"
                   onClick={() => setStep(2)}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-wird-emerald px-6 py-3 text-sm font-semibold text-white transition hover:bg-wird-emeraldHover"
                 >
-                  <span>ابدأ إعداد وِردي الشخصي</span>
+                  <span>ابدأ واختَر محفوظك يدوياً</span>
                   <ArrowLeft className="h-4 w-4" />
                 </button>
                 <button
@@ -247,6 +289,59 @@ export const OnboardingWizard: React.FC = () => {
                 <p className="mt-1 text-xs text-wird-muted">
                   يمكنك اختيار سور كاملة أو تعديل نطاق الآيات لكل سورة الآن، كما يمكنك التعديل في أي وقت من قسم المصحف.
                 </p>
+              </div>
+
+              {/* Featured Full-Quran Hafiz Toggle Banner */}
+              <div
+                className={`rounded-2xl border p-4 transition ${
+                  isFullQuranSelected
+                    ? 'border-wird-emerald bg-wird-emeraldSoft/60'
+                    : 'border-wird-gold/40 bg-wird-goldSoft/30'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-wird-text">
+                      {isFullQuranSelected
+                        ? 'ما شاء الله! تم تحديد كامل القرآن الكريم (١١٤ سورة • ٦٬٢٣٦ آية)'
+                        : 'حافظ القرآن الكريم كاملاً؟'}
+                    </p>
+                    <p className="mt-0.5 text-xs text-wird-muted">
+                      {isFullQuranSelected
+                        ? 'يمكنك اختيار حالة المراجعة للمصحف كاملاً أدناه أو تخصيص أي سورة على حدة.'
+                        : 'اختر المصحف كاملاً بضغطة واحدة بدلاً من تحديد السور واحدةً تلو الأخرى.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isFullQuranSelected ? (
+                      <button
+                        type="button"
+                        onClick={() => selectFullQuran('memorized')}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-wird-emeraldHover"
+                      >
+                        <Check className="h-4 w-4" />
+                        <span>حافظ القرآن كاملاً (١١٤ سورة)</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => selectFullQuran('memorized')}
+                          className="rounded-lg border border-wird-emerald bg-wird-emerald px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          محفوظ للمراجعة الدورية
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => selectFullQuran('needs_revision')}
+                          className="rounded-lg border border-wird-amber/40 bg-wird-surface px-3 py-1.5 text-xs font-semibold text-wird-amber hover:bg-wird-amberSoft"
+                        >
+                          يحتاج تثبيت ومراجعة مكثّفة
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Quick Presets */}
@@ -433,6 +528,20 @@ export const OnboardingWizard: React.FC = () => {
                 <p className="mt-1 text-xs text-wird-muted">
                   المدة الافتراضية الموصى بها هي ٣٠ دقيقة يومياً لبناء عادة ثابتة ومستدامة.
                 </p>
+                {isFullQuranSelected && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-wird-emerald/30 bg-wird-emeraldSoft/50 px-3.5 py-2 text-xs text-wird-emerald">
+                    <span className="font-semibold">
+                      ✓ تم اختيار كامل القرآن الكريم (١١٤ سورة • ٦٬٢٣٦ آية) لبرنامج مراجعتك
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="font-bold underline"
+                    >
+                      تعديل السور
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
