@@ -7,6 +7,7 @@ import type {
   MemorizedPassage,
   ReviewSession,
   SavedSessionProgress,
+  StudyPlan,
   User,
   UserSettings,
 } from '../types/models';
@@ -50,6 +51,10 @@ interface WirdDBSchema extends DBSchema {
     value: Bookmark;
     indexes: { 'by-surah': number };
   };
+  studyPlans: {
+    key: string;
+    value: StudyPlan;
+  };
   activeSession: {
     key: string;
     value: SavedSessionProgress;
@@ -57,7 +62,7 @@ interface WirdDBSchema extends DBSchema {
 }
 
 const DB_NAME = 'wird-quran-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export class IndexedDBRepository implements StorageRepository {
   public readonly driverName = 'indexeddb' as const;
@@ -99,6 +104,9 @@ export class IndexedDBRepository implements StorageRepository {
             const store = db.createObjectStore('bookmarks', { keyPath: 'id' });
             store.createIndex('by-surah', 'surahNumber');
           }
+          if (!db.objectStoreNames.contains('studyPlans')) {
+            db.createObjectStore('studyPlans', { keyPath: 'id' });
+          }
           if (!db.objectStoreNames.contains('activeSession')) {
             db.createObjectStore('activeSession', { keyPath: 'id' });
           }
@@ -110,7 +118,7 @@ export class IndexedDBRepository implements StorageRepository {
 
   async loadAll(): Promise<WirdSnapshot> {
     const db = await this.getDB();
-    const [users, savedSettings, passages, flashcards, sessions, errorNotes, bookmarks, activeSession] =
+    const [users, savedSettings, passages, flashcards, sessions, errorNotes, bookmarks, studyPlans, activeSession] =
       await Promise.all([
         db.getAll('user'),
         db.get('settings', 'default'),
@@ -119,6 +127,7 @@ export class IndexedDBRepository implements StorageRepository {
         db.getAll('sessions'),
         db.getAll('errorNotes'),
         db.getAll('bookmarks'),
+        db.getAll('studyPlans'),
         db.get('activeSession', 'active'),
       ]);
 
@@ -134,6 +143,7 @@ export class IndexedDBRepository implements StorageRepository {
       sessions: sessions.sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1)),
       errorNotes: errorNotes.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
       bookmarks: bookmarks.sort((a, b) => a.surahNumber - b.surahNumber || a.verseNumber - b.verseNumber),
+      studyPlans: studyPlans.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
       activeSession: activeSession ?? null,
     };
   }
@@ -211,6 +221,16 @@ export class IndexedDBRepository implements StorageRepository {
     await db.delete('bookmarks', id);
   }
 
+  async saveStudyPlan(plan: StudyPlan): Promise<void> {
+    const db = await this.getDB();
+    await db.put('studyPlans', plan);
+  }
+
+  async deleteStudyPlan(id: string): Promise<void> {
+    const db = await this.getDB();
+    await db.delete('studyPlans', id);
+  }
+
   async saveActiveSession(progress: SavedSessionProgress | null): Promise<void> {
     const db = await this.getDB();
     if (!progress) {
@@ -234,6 +254,7 @@ export class IndexedDBRepository implements StorageRepository {
       sessions: snap.sessions,
       errorNotes: snap.errorNotes,
       bookmarks: snap.bookmarks,
+      studyPlans: snap.studyPlans,
     };
   }
 
@@ -251,6 +272,7 @@ export class IndexedDBRepository implements StorageRepository {
       'sessions',
       'errorNotes',
       'bookmarks',
+      'studyPlans',
       'activeSession',
     ] as const;
 
@@ -268,6 +290,7 @@ export class IndexedDBRepository implements StorageRepository {
     for (const s of payload.sessions ?? []) await tx.objectStore('sessions').put(s);
     for (const n of payload.errorNotes ?? []) await tx.objectStore('errorNotes').put(n);
     for (const b of payload.bookmarks ?? []) await tx.objectStore('bookmarks').put(b);
+    for (const pl of payload.studyPlans ?? []) await tx.objectStore('studyPlans').put(pl);
 
     await tx.done;
     return this.loadAll();
@@ -283,6 +306,7 @@ export class IndexedDBRepository implements StorageRepository {
       'sessions',
       'errorNotes',
       'bookmarks',
+      'studyPlans',
       'activeSession',
     ] as const;
     const tx = db.transaction(stores, 'readwrite');

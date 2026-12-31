@@ -6,6 +6,7 @@ import type {
   MemorizedPassage,
   ReviewSession,
   SavedSessionProgress,
+  StudyPlan,
   User,
   UserSettings,
 } from '../types/models';
@@ -91,6 +92,12 @@ export class SupabaseRepository implements StorageRepository {
     this.notEnabledError();
   }
   deleteBookmark(_id: string): Promise<void> {
+    this.notEnabledError();
+  }
+  saveStudyPlan(_plan: StudyPlan): Promise<void> {
+    this.notEnabledError();
+  }
+  deleteStudyPlan(_id: string): Promise<void> {
     this.notEnabledError();
   }
   saveActiveSession(_progress: SavedSessionProgress | null): Promise<void> {

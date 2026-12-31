@@ -8,9 +8,9 @@
       name="description"
       content="وِرد (WIRD) — منصة هادئة لمراجعة القرآن الكريم وتثبيت الحفظ بالاسترجاع النشط والتكرار المتباعد."
     />
-    <meta name="theme-color" content="#0F4C3A" />
+    <meta name="theme-color" content="#FAF8F3" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="وِرد" />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/svg+xml" href="./wird-icon.svg" />
@@ -30,7 +30,11 @@
             ((!saved || saved === 'system') &&
               window.matchMedia &&
               window.matchMedia('(prefers-color-scheme: dark)').matches);
-          if (dark) document.documentElement.classList.add('dark');
+          if (dark) {
+            document.documentElement.classList.add('dark');
+            var tm = document.querySelector('meta[name="theme-color"]');
+            if (tm) tm.setAttribute('content', '#0C1210');
+          }
         } catch (e) {}
       })();
     </script>

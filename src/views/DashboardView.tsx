@@ -8,13 +8,21 @@ import {
   ArrowLeft,
   CheckCircle2,
   Calendar,
+  CalendarRange,
   BookOpen,
   NotebookPen,
   Sparkles,
+  Mic,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import { formatArabicDates, getVerse, toArabicDigits } from '../services/quranService';
 import { computeCardPriority, formatIntervalArabic, isCardDue } from '../services/srsEngine';
+import {
+  formatArabicDuration,
+  formatArabicPages,
+  getActiveDayForPlan,
+  getPlanProgress,
+} from '../services/studyPlanEngine';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 import type { CardType } from '../types/models';
@@ -37,6 +45,7 @@ export const DashboardView: React.FC = () => {
     flashcards,
     sessions,
     errorNotes,
+    studyPlans,
     activeSession,
     dailyPlan,
     streakDays,
@@ -44,7 +53,9 @@ export const DashboardView: React.FC = () => {
     memorizedStats,
     setActiveView,
     openInLibrary,
+    openInAudio,
     openFlashcardsWithFilter,
+    toggleStudyPlanDay,
   } = useWird();
 
   const dates = useMemo(() => formatArabicDates(new Date()), []);
@@ -72,6 +83,15 @@ export const DashboardView: React.FC = () => {
   const lastSession = sessions[0] ?? null;
   const unresolvedErrors = errorNotes.filter((n) => !n.resolved);
   const hasMemorized = memorizedStats.versesCount > 0;
+  const primaryPlan = studyPlans[0] ?? null;
+  const primaryPlanProgress = useMemo(
+    () => (primaryPlan ? getPlanProgress(primaryPlan) : null),
+    [primaryPlan]
+  );
+  const primaryPlanNextDay = useMemo(
+    () => (primaryPlan ? getActiveDayForPlan(primaryPlan) : null),
+    [primaryPlan]
+  );
 
   return (
     <div className="space-y-6">
@@ -85,7 +105,15 @@ export const DashboardView: React.FC = () => {
           </h1>
           <p className="mt-1 text-xs text-wird-muted">{dates.gregorian}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveView('planner')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-wird-emerald/35 bg-wird-emeraldSoft/60 px-3.5 py-2 text-xs font-semibold text-wird-emerald transition hover:bg-wird-emerald hover:text-white"
+          >
+            <CalendarRange className="h-4 w-4" />
+            <span>مخطط الحفظ والمراجعة</span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveView('library')}
@@ -253,6 +281,114 @@ export const DashboardView: React.FC = () => {
           </button>
         </div>
       </section>
+
+      {/* Active Study / Revision Plan Strip */}
+      {primaryPlan && primaryPlanProgress ? (
+        <section className="wird-card border border-wird-emerald/25 bg-wird-surface p-4 sm:p-5">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    primaryPlan.goal === 'memorize'
+                      ? 'bg-wird-emeraldSoft text-wird-emerald'
+                      : 'bg-wird-goldSoft text-wird-gold'
+                  }`}
+                >
+                  {primaryPlan.goal === 'memorize' ? 'خطة حفظ نشطة' : 'خطة مراجعة نشطة'}
+                </span>
+                <span className="text-[11px] font-semibold text-wird-emerald">
+                  {toArabicDigits(primaryPlanProgress.completedDays)} /{' '}
+                  {toArabicDigits(primaryPlanProgress.totalDays)} يوم ({toArabicDigits(primaryPlanProgress.percent)}٪)
+                </span>
+              </div>
+              <h2 className="text-base font-bold text-wird-text">{primaryPlan.title}</h2>
+              {primaryPlanNextDay ? (
+                <p className="text-xs text-wird-muted">
+                  <strong className="text-wird-text">
+                    اليوم {toArabicDigits(primaryPlanNextDay.dayNumber)}:
+                  </strong>{' '}
+                  ص {toArabicDigits(primaryPlanNextDay.startPage)}
+                  {primaryPlanNextDay.endPage !== primaryPlanNextDay.startPage
+                    ? `–${toArabicDigits(primaryPlanNextDay.endPage)}`
+                    : ''}{' '}
+                  ({formatArabicPages(primaryPlanNextDay.pageCount)} •{' '}
+                  {formatArabicDuration(primaryPlanNextDay.estimatedMinutes)}) —{' '}
+                  {primaryPlanNextDay.segments
+                    .slice(0, 2)
+                    .map((seg) => {
+                      const sName = quranMeta?.surahs[seg.surahNumber - 1]?.nameArabic ?? '';
+                      return `سورة ${sName} (${toArabicDigits(seg.startVerse)}–${toArabicDigits(seg.endVerse)})`;
+                    })
+                    .join(' • ')}
+                </p>
+              ) : (
+                <p className="text-xs font-semibold text-wird-emerald">
+                  أتممت جميع أيام هذه الخطة بحمد الله ✓
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {primaryPlanNextDay && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => toggleStudyPlanDay(primaryPlan.id, primaryPlanNextDay.dayNumber)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-3.5 py-2 text-xs font-bold text-white transition hover:bg-wird-emeraldHover"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>تم إنجاز اليوم</span>
+                  </button>
+                  {primaryPlanNextDay.segments[0] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const seg = primaryPlanNextDay.segments[0];
+                        openInAudio(seg.surahNumber, seg.startVerse, seg.endVerse, 'recite_test');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-wird-border bg-wird-surfaceAlt/60 px-3 py-2 text-xs font-semibold text-wird-text hover:border-wird-emerald hover:text-wird-emerald"
+                    >
+                      <Mic className="h-3.5 w-3.5 text-wird-emerald" />
+                      <span>تسميع اليوم</span>
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveView('planner')}
+                className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-emerald hover:border-wird-emerald"
+              >
+                <span>فتح الجدول</span>
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-wird-emerald/35 bg-wird-emeraldSoft/25 px-4 py-3.5">
+          <div className="flex items-center gap-3">
+            <CalendarRange className="h-5 w-5 shrink-0 text-wird-emerald" />
+            <div>
+              <p className="text-xs font-bold text-wird-text">
+                تريد خطة مخصصة لحفظ أو مراجعة القرآن أو جزء أو سورة في عدد أيام محدد؟
+              </p>
+              <p className="text-[11px] text-wird-muted">
+                حدّد النطاق والمدة وسيحسب لك وِرد تلقائياً عدد الصفحات والوقت اليومي وجدول كل يوم.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView('planner')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-4 py-2 text-xs font-bold text-white transition hover:bg-wird-emeraldHover"
+          >
+            <span>صمّم خطتك الآن</span>
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
+        </section>
+      )}
 
       {/* Main 2-Column Operational Workspace */}
       <div className="grid gap-6 lg:grid-cols-12">

@@ -35,6 +35,7 @@ import type {
   RecallRating,
   ReviewSession,
   SavedSessionProgress,
+  StudyPlan,
   User,
   UserSettings,
 } from '../types/models';
@@ -48,7 +49,7 @@ export interface AudioNavigationTarget {
   surahNumber: number;
   startVerse: number;
   endVerse: number;
-  mode?: 'recite_test' | 'listen';
+  mode: 'recite_test' | 'listen';
 }
 
 interface WirdContextValue {
@@ -66,7 +67,9 @@ interface WirdContextValue {
   setActiveView: (view: AppView) => void;
   libraryTarget: LibraryNavigationTarget | null;
   openInLibrary: (surahNumber: number, verseNumber?: number) => void;
-  audioTarget: AudioNavigationTarget | null;
+  setLibrarySelection: (surahNumber: number, verseNumber?: number) => void;
+  audioTarget: AudioNavigationTarget;
+  setAudioSelection: (next: Partial<AudioNavigationTarget>) => void;
   openInAudio: (
     surahNumber: number,
     startVerse: number,
@@ -84,6 +87,7 @@ interface WirdContextValue {
   sessions: ReviewSession[];
   errorNotes: ErrorNote[];
   bookmarks: Bookmark[];
+  studyPlans: StudyPlan[];
   activeSession: SavedSessionProgress | null;
   lastSavedAt: string | null;
 
@@ -165,6 +169,10 @@ interface WirdContextValue {
 
   toggleBookmark: (surahNumber: number, verseNumber: number, label?: string) => Promise<void>;
 
+  saveStudyPlan: (plan: StudyPlan, syncDailyGoal?: boolean) => Promise<void>;
+  toggleStudyPlanDay: (planId: string, dayNumber: number) => Promise<void>;
+  deleteStudyPlan: (id: string) => Promise<void>;
+
   exportDataBackup: () => Promise<BackupPayload>;
   importDataBackup: (payload: BackupPayload) => Promise<void>;
   resetAllData: () => Promise<void>;
@@ -189,6 +197,43 @@ function applyThemeToDocument(theme: UserSettings['theme']) {
 
   if (shouldDark) root.classList.add('dark');
   else root.classList.remove('dark');
+
+  // Keep iPhone Safari / PWA status bar color synced with theme
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', shouldDark ? '#0C1210' : '#FAF8F3');
+  }
+}
+
+function loadSavedAudioSelection(): AudioNavigationTarget {
+  try {
+    const raw = localStorage.getItem('wird-audio-selection');
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<AudioNavigationTarget>;
+      if (p.surahNumber && p.surahNumber >= 1 && p.surahNumber <= 114) {
+        return {
+          surahNumber: p.surahNumber,
+          startVerse: Math.max(1, p.startVerse ?? 1),
+          endVerse: Math.max(1, p.endVerse ?? 12),
+          mode: p.mode === 'listen' ? 'listen' : 'recite_test',
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { surahNumber: 67, startVerse: 1, endVerse: 12, mode: 'recite_test' };
+}
+
+function loadSavedLibrarySelection(): LibraryNavigationTarget {
+  try {
+    const raw = localStorage.getItem('wird-library-surah');
+    const n = Number(raw);
+    if (n >= 1 && n <= 114) return { surahNumber: n };
+  } catch {
+    // ignore
+  }
+  return { surahNumber: 1 };
 }
 
 export const WirdProvider: React.FC<{
@@ -204,8 +249,12 @@ export const WirdProvider: React.FC<{
   const [quranTafsir, setQuranTafsir] = useState<QuranTafsirDataset | null>(null);
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
-  const [libraryTarget, setLibraryTarget] = useState<LibraryNavigationTarget | null>(null);
-  const [audioTarget, setAudioTarget] = useState<AudioNavigationTarget | null>(null);
+  const [libraryTarget, setLibraryTarget] = useState<LibraryNavigationTarget>(() =>
+    loadSavedLibrarySelection()
+  );
+  const [audioTarget, setAudioTarget] = useState<AudioNavigationTarget>(() =>
+    loadSavedAudioSelection()
+  );
   const [flashcardFilterPreset, setFlashcardFilterPreset] = useState<
     'all' | 'due' | 'weak' | CardType
   >('due');
@@ -217,6 +266,7 @@ export const WirdProvider: React.FC<{
   const [sessions, setSessions] = useState<ReviewSession[]>([]);
   const [errorNotes, setErrorNotes] = useState<ErrorNote[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([]);
   const [activeSession, setActiveSession] = useState<SavedSessionProgress | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
 
@@ -241,6 +291,7 @@ export const WirdProvider: React.FC<{
         setSessions(snapshot.sessions);
         setErrorNotes(snapshot.errorNotes);
         setBookmarks(snapshot.bookmarks);
+        setStudyPlans(snapshot.studyPlans);
         setActiveSession(snapshot.activeSession);
         applyThemeToDocument(snapshot.settings.theme);
       } catch (err) {
@@ -295,9 +346,38 @@ export const WirdProvider: React.FC<{
     };
   }, [isLoading, quranTafsir]);
 
-  const openInLibrary = useCallback((surahNumber: number, verseNumber?: number) => {
+  const setLibrarySelection = useCallback((surahNumber: number, verseNumber?: number) => {
     setLibraryTarget({ surahNumber, verseNumber });
-    setActiveView('library');
+    try {
+      localStorage.setItem('wird-library-surah', String(surahNumber));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const openInLibrary = useCallback(
+    (surahNumber: number, verseNumber?: number) => {
+      setLibrarySelection(surahNumber, verseNumber);
+      setActiveView('library');
+    },
+    [setLibrarySelection]
+  );
+
+  const setAudioSelection = useCallback((patch: Partial<AudioNavigationTarget>) => {
+    setAudioTarget((prev) => {
+      const next: AudioNavigationTarget = {
+        surahNumber: patch.surahNumber ?? prev.surahNumber,
+        startVerse: patch.startVerse ?? prev.startVerse,
+        endVerse: patch.endVerse ?? prev.endVerse,
+        mode: patch.mode ?? prev.mode,
+      };
+      try {
+        localStorage.setItem('wird-audio-selection', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   }, []);
 
   const openInAudio = useCallback(
@@ -307,7 +387,7 @@ export const WirdProvider: React.FC<{
       endVerse?: number,
       mode: 'recite_test' | 'listen' = 'listen'
     ) => {
-      setAudioTarget({
+      setAudioSelection({
         surahNumber,
         startVerse,
         endVerse: endVerse ?? startVerse,
@@ -315,7 +395,7 @@ export const WirdProvider: React.FC<{
       });
       setActiveView('audio');
     },
-    []
+    [setAudioSelection]
   );
 
   const openFlashcardsWithFilter = useCallback((preset: 'all' | 'due' | 'weak' | CardType) => {
@@ -373,6 +453,7 @@ export const WirdProvider: React.FC<{
       setSessions([]);
       setErrorNotes([]);
       setBookmarks([]);
+      setStudyPlans([]);
       setActiveSession(null);
       touchSaved();
       setActiveView(payload.startSessionImmediately && generatedCards.length > 0 ? 'session' : 'dashboard');
@@ -391,6 +472,7 @@ export const WirdProvider: React.FC<{
     setSessions(snap.sessions);
     setErrorNotes(snap.errorNotes);
     setBookmarks(snap.bookmarks);
+    setStudyPlans(snap.studyPlans);
     setActiveSession(null);
     touchSaved();
     setActiveView('dashboard');
@@ -841,6 +923,52 @@ export const WirdProvider: React.FC<{
     [bookmarks, repository, touchSaved]
   );
 
+  const saveStudyPlan = useCallback(
+    async (plan: StudyPlan, syncDailyGoal = false) => {
+      const updated: StudyPlan = { ...plan, updatedAt: new Date().toISOString() };
+      await repository.saveStudyPlan(updated);
+      setStudyPlans((prev) => [updated, ...prev.filter((p) => p.id !== updated.id)]);
+      if (syncDailyGoal && user) {
+        const clampedGoal = Math.max(10, Math.min(240, updated.dailyMinutes));
+        const nextUser: User = { ...user, dailyGoalMinutes: clampedGoal };
+        await repository.saveUser(nextUser);
+        setUser(nextUser);
+      }
+      touchSaved();
+    },
+    [repository, touchSaved, user]
+  );
+
+  const toggleStudyPlanDay = useCallback(
+    async (planId: string, dayNumber: number) => {
+      const target = studyPlans.find((p) => p.id === planId);
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const updated: StudyPlan = {
+        ...target,
+        updatedAt: nowIso,
+        days: target.days.map((d) =>
+          d.dayNumber === dayNumber
+            ? { ...d, completedAt: d.completedAt ? null : nowIso }
+            : d
+        ),
+      };
+      await repository.saveStudyPlan(updated);
+      setStudyPlans((prev) => prev.map((p) => (p.id === planId ? updated : p)));
+      touchSaved();
+    },
+    [repository, studyPlans, touchSaved]
+  );
+
+  const deleteStudyPlan = useCallback(
+    async (id: string) => {
+      await repository.deleteStudyPlan(id);
+      setStudyPlans((prev) => prev.filter((p) => p.id !== id));
+      touchSaved();
+    },
+    [repository, touchSaved]
+  );
+
   const exportDataBackup = useCallback(async (): Promise<BackupPayload> => {
     return repository.exportBackup(quranMeta?.source.editionId ?? 'tanzil-uthmani-v1.1');
   }, [quranMeta, repository]);
@@ -855,6 +983,7 @@ export const WirdProvider: React.FC<{
       setSessions(snap.sessions);
       setErrorNotes(snap.errorNotes);
       setBookmarks(snap.bookmarks);
+      setStudyPlans(snap.studyPlans);
       setActiveSession(snap.activeSession);
       touchSaved();
     },
@@ -869,6 +998,7 @@ export const WirdProvider: React.FC<{
     setSessions([]);
     setErrorNotes([]);
     setBookmarks([]);
+    setStudyPlans([]);
     setActiveSession(null);
     setActiveView('dashboard');
     touchSaved();
@@ -924,7 +1054,9 @@ export const WirdProvider: React.FC<{
     setActiveView,
     libraryTarget,
     openInLibrary,
+    setLibrarySelection,
     audioTarget,
+    setAudioSelection,
     openInAudio,
     flashcardFilterPreset,
     openFlashcardsWithFilter,
@@ -935,6 +1067,7 @@ export const WirdProvider: React.FC<{
     sessions,
     errorNotes,
     bookmarks,
+    studyPlans,
     activeSession,
     lastSavedAt,
     dailyPlan,
@@ -958,6 +1091,9 @@ export const WirdProvider: React.FC<{
     updateErrorNote,
     removeErrorNote,
     toggleBookmark,
+    saveStudyPlan,
+    toggleStudyPlanDay,
+    deleteStudyPlan,
     exportDataBackup,
     importDataBackup,
     resetAllData,

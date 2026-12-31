@@ -79,13 +79,52 @@
 html {
   direction: rtl;
   scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   background-color: var(--wird-bg);
   color: var(--wird-text);
   font-feature-settings: 'kern' 1;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+button,
+a,
+[role='button'] {
+  touch-action: manipulation;
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs/selects */
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* iPhone & Android Safe-Area Insets (Notch / Dynamic Island / Home Indicator) */
+.safe-top-header {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 1rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 1rem);
+}
+
+.safe-top-page {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 1.5rem);
+}
+
+.safe-drawer {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 1.15rem);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1.25rem);
+}
+
+.safe-bottom-nav {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.45rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 0.35rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 0.35rem);
 }
 
 /* Authentic Arabic Quranic typography with crisp RTL shaping */

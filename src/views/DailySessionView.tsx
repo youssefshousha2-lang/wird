@@ -685,7 +685,18 @@ export const DailySessionView: React.FC = () => {
               initialSurahNumber={sessionState.recitationPassage.surahNumber}
               initialStartVerse={sessionState.recitationPassage.startVerse}
               initialEndVerse={sessionState.recitationPassage.endVerse}
-              lockSelection
+              onSelectionChange={async (sel) => {
+                const updated = {
+                  ...sessionState,
+                  recitationPassage: {
+                    surahNumber: sel.surahNumber,
+                    startVerse: sel.startVerse,
+                    endVerse: sel.endVerse,
+                  },
+                };
+                setSessionState(updated);
+                await saveActiveSessionProgress(updated);
+              }}
               onPassageCompleted={() => completeSessionNow(sessionState, true)}
             />
           ) : (

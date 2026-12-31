@@ -132,7 +132,7 @@ export const OnboardingWizard: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-wird-bg px-4 py-8 sm:px-6 lg:py-12">
+    <div className="safe-top-page min-h-screen bg-wird-bg px-4 pb-10 sm:px-6 lg:py-12">
       <div className="mx-auto max-w-3xl">
         {/* Header Brand & Stepper */}
         <div className="mb-8 text-center">

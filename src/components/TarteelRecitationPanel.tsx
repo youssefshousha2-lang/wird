@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   BookOpenText,
   CheckCircle2,
+  Copy,
   Eye,
   HelpCircle,
   Info,
+  Layers,
   Mic,
   MicOff,
   NotebookPen,
@@ -84,6 +86,11 @@ interface TarteelRecitationPanelProps {
   initialStartVerse?: number;
   initialEndVerse?: number;
   lockSelection?: boolean;
+  onSelectionChange?: (selection: {
+    surahNumber: number;
+    startVerse: number;
+    endVerse: number;
+  }) => void;
   onPassageCompleted?: (summary: {
     surahNumber: number;
     startVerse: number;
@@ -98,6 +105,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   initialStartVerse = 1,
   initialEndVerse = 12,
   lockSelection = false,
+  onSelectionChange,
   onPassageCompleted,
 }) => {
   const {
@@ -106,30 +114,60 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     quranTajweed,
     settings,
     addOrIncrementErrorNote,
+    createCustomFlashcard,
+    openFlashcardsWithFilter,
   } = useWird();
 
   const [surahNum, setSurahNum] = useState(initialSurahNumber);
   const [startVerse, setStartVerse] = useState(initialStartVerse);
   const [endVerse, setEndVerse] = useState(initialEndVerse);
 
+  // Only sync from parent if parent actually passed a DIFFERENT explicit selection
+  const prevPropsRef = useRef({
+    s: initialSurahNumber,
+    a: initialStartVerse,
+    b: initialEndVerse,
+  });
   useEffect(() => {
-    setSurahNum(initialSurahNumber);
-    setStartVerse(initialStartVerse);
-    setEndVerse(initialEndVerse);
+    const prev = prevPropsRef.current;
+    if (
+      prev.s !== initialSurahNumber ||
+      prev.a !== initialStartVerse ||
+      prev.b !== initialEndVerse
+    ) {
+      prevPropsRef.current = {
+        s: initialSurahNumber,
+        a: initialStartVerse,
+        b: initialEndVerse,
+      };
+      setSurahNum(initialSurahNumber);
+      setStartVerse(initialStartVerse);
+      setEndVerse(initialEndVerse);
+    }
   }, [initialEndVerse, initialStartVerse, initialSurahNumber]);
+
+  const applySelection = (nextSurah: number, nextStart: number, nextEnd: number) => {
+    prevPropsRef.current = { s: nextSurah, a: nextStart, b: nextEnd };
+    setSurahNum(nextSurah);
+    setStartVerse(nextStart);
+    setEndVerse(nextEnd);
+    onSelectionChange?.({ surahNumber: nextSurah, startVerse: nextStart, endVerse: nextEnd });
+  };
 
   const [searchDataset, setSearchDataset] = useState<QuranSearchDataset | null>(null);
   const [revealedCount, setRevealedCount] = useState(0);
-  const [hintIndices, setHintIndices] = useState<Set<number>>(new Set());
+  // Tracks BOTH hinted words AND skipped/confused words/ayahs marked in clear RED!
+  const [errorIndices, setErrorIndices] = useState<Set<number>>(new Set());
   const [isListening, setIsListening] = useState(false);
   const [heardText, setHeardText] = useState('');
   const [speechError, setSpeechError] = useState<string | null>(null);
-  const [errorLoggedToast, setErrorLoggedToast] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState<string | null>(null);
   const [showAudioHelper, setShowAudioHelper] = useState(false);
   const [showTafsirHelper, setShowTafsirHelper] = useState(false);
   const [activeWordKey, setActiveWordKey] = useState<string | null>(null);
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const restartTimerRef = useRef<number | null>(null);
   const shouldKeepListeningRef = useRef(false);
   const cursorRef = useRef(0);
   const expectedNormsRef = useRef<string[]>([]);
@@ -163,7 +201,6 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     return getVerseRange(quranUthmani, surahNum, s, e);
   }, [endVerse, quranUthmani, startVerse, surahMeta, surahNum]);
 
-  // Build flat spoken word stream (excluding standalone waqf marks so user never has to "recite" a pause symbol)
   const words = useMemo<FlattenedMushafWord[]>(() => {
     const list: FlattenedMushafWord[] = [];
     let globalIdx = 0;
@@ -204,9 +241,18 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     cursorRef.current = revealedCount;
   }, [revealedCount]);
 
+  const showToast = (msg: string) => {
+    setActionToast(msg);
+    setTimeout(() => setActionToast(null), 3500);
+  };
+
   const stopListening = useCallback(() => {
     shouldKeepListeningRef.current = false;
     setIsListening(false);
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
@@ -221,7 +267,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   useEffect(() => {
     stopListening();
     setRevealedCount(0);
-    setHintIndices(new Set());
+    setErrorIndices(new Set());
     setHeardText('');
     setSpeechError(null);
   }, [surahNum, startVerse, endVerse, stopListening]);
@@ -232,12 +278,11 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     };
   }, [stopListening]);
 
-  const startListening = () => {
-    setSpeechError(null);
+  const launchRecognitionSession = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setSpeechError(
-        'المتصفح الحالي لا يدعم التعرّف الصوتي المباشر (Web Speech API). استخدم Microsoft Edge أو Google Chrome، أو استخدم زر «تلميح كلمة» أو مفتاح المسافة.'
+        'المتصفح الحالي لا يدعم التعرّف الصوتي المباشر. يمكنك التسميع باستخدام «تلميح كلمة» أو فتح التطبيق عبر Safari/Chrome المحدّث.'
       );
       return;
     }
@@ -250,7 +295,8 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
 
       rec.onresult = (event) => {
         let combined = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
+        const startIdx = Math.max(0, event.resultIndex);
+        for (let i = startIdx; i < event.results.length; i++) {
           combined += ' ' + (event.results[i]?.[0]?.transcript ?? '');
         }
         const trimmed = combined.trim();
@@ -261,11 +307,19 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           expectedNormsRef.current,
           cursorRef.current,
           trimmed,
-          4
+          3,
+          24
         );
         if (step.advancedBy > 0) {
           cursorRef.current = step.newCursor;
           setRevealedCount(step.newCursor);
+          if (step.skippedIndices.length > 0) {
+            setErrorIndices((prev) => {
+              const next = new Set(prev);
+              for (const idx of step.skippedIndices) next.add(idx);
+              return next;
+            });
+          }
           if (step.newCursor >= expectedNormsRef.current.length) {
             stopListening();
           }
@@ -277,40 +331,46 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           setSpeechError('لم يُمنح إذن الميكروفون. اسمح للمتصفح بالوصول إلى الميكروفون ثم حاول مجدداً.');
           stopListening();
         } else if (ev.error === 'network') {
-          setSpeechError('يحتاج التعرّف الصوتي المباشر في المتصفح إلى اتصال بالإنترنت — يمكنك المتابعة بزر «تلميح كلمة».');
+          setSpeechError('يحتاج التعرّف الصوتي المباشر إلى اتصال بالإنترنت — يمكنك المتابعة بزر «تلميح كلمة».');
           stopListening();
         } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-          setSpeechError(`توقف الاستماع مؤقتاً (${ev.error}). يمكنك الضغط لإعادة البدء.`);
+          setSpeechError(`توقف الاستماع مؤقتاً (${ev.error}). اضغط لاستئناف التلاوة.`);
         }
       };
 
       rec.onend = () => {
         if (shouldKeepListeningRef.current && cursorRef.current < expectedNormsRef.current.length) {
-          try {
-            rec.start();
-          } catch {
-            setIsListening(false);
-          }
+          // Create a fresh recognition instance gently after 220ms for smooth iOS Safari continuity
+          restartTimerRef.current = window.setTimeout(() => {
+            if (shouldKeepListeningRef.current && cursorRef.current < expectedNormsRef.current.length) {
+              launchRecognitionSession();
+            }
+          }, 220);
         } else {
           setIsListening(false);
         }
       };
 
       recognitionRef.current = rec;
-      shouldKeepListeningRef.current = true;
       rec.start();
       setIsListening(true);
     } catch {
-      setSpeechError('تعذّر بدء الاستماع من الميكروفون. تأكد من توصيل الميكروفون وإذن المتصفح.');
+      setSpeechError('تعذّر بدء الاستماع من الميكروفون. اضغط «استئناف التلاوة بالمايك» للمحاولة.');
       stopListening();
     }
+  }, [stopListening]);
+
+  const startListening = () => {
+    setSpeechError(null);
+    shouldKeepListeningRef.current = true;
+    launchRecognitionSession();
   };
 
-  const revealNextWord = useCallback((asHint: boolean) => {
+  const revealNextWord = useCallback((markAsError: boolean) => {
     setRevealedCount((prev) => {
       if (prev >= expectedNormsRef.current.length) return prev;
-      if (asHint) {
-        setHintIndices((h) => new Set(h).add(prev));
+      if (markAsError) {
+        setErrorIndices((h) => new Set(h).add(prev));
       }
       const next = prev + 1;
       cursorRef.current = next;
@@ -325,7 +385,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     while (endIdx < words.length && words[endIdx].verseNumber === currentVerseNum) {
       endIdx += 1;
     }
-    setHintIndices((prev) => {
+    setErrorIndices((prev) => {
       const next = new Set(prev);
       for (let i = revealedCount; i < endIdx; i++) next.add(i);
       return next;
@@ -344,12 +404,11 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
     stopListening();
     cursorRef.current = 0;
     setRevealedCount(0);
-    setHintIndices(new Set());
+    setErrorIndices(new Set());
     setHeardText('');
     setSpeechError(null);
   };
 
-  // Keyboard shortcut: Space reveals next word as a forgotten/hinted word in red
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -369,45 +428,73 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   const isCompleted = words.length > 0 && revealedCount >= words.length;
   const progressPct = words.length > 0 ? Math.round((revealedCount / words.length) * 100) : 0;
 
-  const forgottenWordsList = useMemo(
-    () => words.filter((w) => w.globalIndex < revealedCount && hintIndices.has(w.globalIndex)),
-    [hintIndices, revealedCount, words]
+  // Group ALL forgotten/skipped/confused RED words by Ayah for clean mistake collection at the end!
+  const mistakesByAyah = useMemo(() => {
+    const map = new Map<number, FlattenedMushafWord[]>();
+    for (const w of words) {
+      if (w.globalIndex < revealedCount && errorIndices.has(w.globalIndex)) {
+        const arr = map.get(w.verseNumber) ?? [];
+        arr.push(w);
+        map.set(w.verseNumber, arr);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [errorIndices, revealedCount, words]);
+
+  const totalMistakeWords = useMemo(
+    () => mistakesByAyah.reduce((sum, [, arr]) => sum + arr.length, 0),
+    [mistakesByAyah]
   );
 
-  const handleLogCurrentVerseError = async () => {
-    if (!surahMeta) return;
-    await addOrIncrementErrorNote({
-      surahNumber: surahNum,
-      verseNumber: currentVerseNumber,
-      category: 'frequently_forgotten',
-      note: `توقف أثناء اختبار التلاوة على الصفحة الفارغة — سورة ${surahMeta.nameArabic} الآية ${currentVerseNumber}`,
-      summary: 'تسجيل توقف من اختبار التلاوة التفاعلي',
-    });
-    setErrorLoggedToast(`تم تسجيل الآية ${toArabicDigits(currentVerseNumber)} في دفتر الأخطاء ✓`);
-    setTimeout(() => setErrorLoggedToast(null), 3000);
-  };
+  const accuracyPct =
+    revealedCount > 0
+      ? Math.max(0, Math.round(((revealedCount - totalMistakeWords) / revealedCount) * 100))
+      : 100;
 
-  const handleSaveAllForgottenToNotebook = async () => {
-    if (!surahMeta || forgottenWordsList.length === 0) return;
-    const byVerse = new Map<number, string[]>();
-    for (const fw of forgottenWordsList) {
-      const arr = byVerse.get(fw.verseNumber) ?? [];
-      arr.push(fw.token.plain);
-      byVerse.set(fw.verseNumber, arr);
-    }
-    for (const [vNum, wList] of byVerse.entries()) {
+  const handleSaveAllMistakesToNotebook = async () => {
+    if (!surahMeta || mistakesByAyah.length === 0) return;
+    for (const [vNum, wList] of mistakesByAyah) {
       await addOrIncrementErrorNote({
         surahNumber: surahNum,
         verseNumber: vNum,
         category: 'frequently_forgotten',
-        note: `كلمات منسية أثناء التسميع (مُعلَّمة بالأحمر): ${wList.join(' — ')}`,
-        summary: `تلميح ${wList.length} كلمة أثناء اختبار التلاوة`,
+        note: `غلطات وتوقفات التسميع في سورة ${surahMeta.nameArabic} آية ${vNum}: ${wList.map((w) => w.token.plain).join(' — ')}`,
+        summary: `تجميع ${wList.length} كلمة مغلوطة/منسية من اختبار التلاوة`,
       });
     }
-    setErrorLoggedToast(
-      `تم حفظ ${toArabicDigits(forgottenWordsList.length)} كلمة منسية في دفتر الأخطاء (${toArabicDigits(byVerse.size)} آية) ✓`
+    showToast(
+      `تم تجميع وحفظ غلطات ${toArabicDigits(mistakesByAyah.length)} آية (${toArabicDigits(totalMistakeWords)} كلمة) في دفتر الأخطاء ✓`
     );
-    setTimeout(() => setErrorLoggedToast(null), 3500);
+  };
+
+  const handleCreateFlashcardsForMistakeAyahs = async () => {
+    if (!surahMeta || mistakesByAyah.length === 0) return;
+    for (const [vNum, wList] of mistakesByAyah) {
+      await createCustomFlashcard({
+        surahNumber: surahNum,
+        verseNumber: vNum,
+        cardType: 'verse_beginning',
+        personalNote: `آية بها غلطات في التسميع: ${wList.map((w) => w.token.plain).join(' — ')}`,
+      });
+    }
+    showToast(`تم إنشاء ${toArabicDigits(mistakesByAyah.length)} بطاقة فلاش كارد للآيات المغلوطة ✓`);
+  };
+
+  const handleCopyMistakesSummary = async () => {
+    if (!surahMeta || mistakesByAyah.length === 0) return;
+    const lines = [
+      `ملخص غلطات التسميع — سورة ${surahMeta.nameArabic} (الآيات ${startVerse}–${endVerse})`,
+      `نسبة الإتقان: ${accuracyPct}% • عدد الكلمات المغلوطة/المنسية: ${totalMistakeWords}`,
+      ...mistakesByAyah.map(
+        ([vNum, wList]) => `- الآية ${vNum}: ${wList.map((w) => w.token.plain).join(' ، ')}`
+      ),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      showToast('تم نسخ ملخّص الغلطات إلى الحافظة ✓');
+    } catch {
+      showToast('يمكنك حفظ الغلطات مباشرة في دفتر الأخطاء بضغطة زر.');
+    }
   };
 
   const fontSizeClass =
@@ -430,27 +517,26 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   if (!quranMeta || !quranUthmani || !surahMeta) return null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Selector Bar */}
       {!lockSelection && (
-        <section className="wird-card space-y-4 p-5">
+        <section className="wird-card space-y-3.5 p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold text-wird-text">
                 <Sparkles className="h-4 w-4 text-wird-gold" />
-                <span>اختبر نفسك بالتلاوة — الصفحة الفارغة (على طريقة ترتيل)</span>
+                <span>اختبر نفسك بالتلاوة — الصفحة الفارغة</span>
               </h2>
-              <p className="mt-0.5 text-xs text-wird-muted">
-                تبدأ الصفحة فارغة، وتمتلئ مع تلاوتك؛ الكلمات التي تطلب تلميحاً لها تُعلَّم{' '}
-                <strong className="text-[#c81e1e] dark:text-[#f87171]">باللون الأحمر</strong> واضغط أي كلمة ظاهرة لسماع
-                نطقها منفردةً
+              <p className="mt-0.5 text-xs leading-relaxed text-wird-muted">
+                اتلُ بصوتك بسلاسة؛ لو تخطّيت كلمة أو انتقلت للآية التالية يُكمل معك تلقائياً ويُعلّم ما نسيته{' '}
+                <strong className="text-[#c81e1e] dark:text-[#f87171]">بالأحمر</strong> لتجميع كل غلطاتك في النهاية.
               </p>
             </div>
             <TajweedControls />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
-            <label className="text-xs sm:col-span-2">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <label className="col-span-2 text-xs">
               <span className="mb-1 block font-medium text-wird-muted">السورة</span>
               <select
                 value={surahNum}
@@ -458,11 +544,13 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                   const nextS = Number(e.target.value);
                   const pages = getSurahMushafPages(quranUthmani, nextS);
                   const firstPage = pages[0];
-                  setSurahNum(nextS);
-                  setStartVerse(firstPage?.startVerse ?? 1);
-                  setEndVerse(firstPage?.endVerse ?? (quranMeta.surahs[nextS - 1]?.ayahCount ?? 1));
+                  applySelection(
+                    nextS,
+                    firstPage?.startVerse ?? 1,
+                    firstPage?.endVerse ?? (quranMeta.surahs[nextS - 1]?.ayahCount ?? 1)
+                  );
                 }}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
               >
                 {quranMeta.surahs.map((s) => (
                   <option key={s.number} value={s.number}>
@@ -481,10 +569,9 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                 value={startVerse}
                 onChange={(e) => {
                   const v = Math.max(1, Math.min(surahMeta.ayahCount, Number(e.target.value) || 1));
-                  setStartVerse(v);
-                  if (v > endVerse) setEndVerse(v);
+                  applySelection(surahNum, v, Math.max(v, endVerse));
                 }}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
               />
             </label>
 
@@ -496,28 +583,28 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                 max={surahMeta.ayahCount}
                 value={endVerse}
                 onChange={(e) => {
-                  const v = Math.max(startVerse, Math.min(surahMeta.ayahCount, Number(e.target.value) || startVerse));
-                  setEndVerse(v);
+                  const v = Math.max(
+                    startVerse,
+                    Math.min(surahMeta.ayahCount, Number(e.target.value) || startVerse)
+                  );
+                  applySelection(surahNum, startVerse, v);
                 }}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
               />
             </label>
           </div>
 
           {surahPages.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-medium text-wird-muted">اختيار سريع بالصفحة:</span>
+              <span className="font-medium text-wird-muted">الصفحة:</span>
               {surahPages.map((pg) => {
                 const isSelected = startVerse === pg.startVerse && endVerse === pg.endVerse;
                 return (
                   <button
                     key={pg.page}
                     type="button"
-                    onClick={() => {
-                      setStartVerse(pg.startVerse);
-                      setEndVerse(pg.endVerse);
-                    }}
-                    className={`rounded-full border px-3 py-1 font-medium transition ${
+                    onClick={() => applySelection(surahNum, pg.startVerse, pg.endVerse)}
+                    className={`rounded-full border px-3 py-1.5 font-medium transition ${
                       isSelected
                         ? 'border-wird-emerald bg-wird-emerald text-white'
                         : 'border-wird-border bg-wird-surface text-wird-text hover:border-wird-emerald/50'
@@ -529,11 +616,8 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
               })}
               <button
                 type="button"
-                onClick={() => {
-                  setStartVerse(1);
-                  setEndVerse(surahMeta.ayahCount);
-                }}
-                className={`rounded-full border px-3 py-1 font-medium transition ${
+                onClick={() => applySelection(surahNum, 1, surahMeta.ayahCount)}
+                className={`rounded-full border px-3 py-1.5 font-medium transition ${
                   startVerse === 1 && endVerse === surahMeta.ayahCount
                     ? 'border-wird-emerald bg-wird-emerald text-white'
                     : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
@@ -546,100 +630,93 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
         </section>
       )}
 
-      {/* Control Dock */}
-      <section className="wird-card space-y-4 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {!isListening ? (
-              <button
-                type="button"
-                onClick={startListening}
-                disabled={isCompleted}
-                className="inline-flex items-center gap-2 rounded-xl bg-wird-emerald px-5 py-3 text-sm font-bold text-white shadow-calm transition hover:bg-wird-emeraldHover disabled:opacity-50"
-              >
-                <Mic className="h-4 w-4" />
-                <span>{revealedCount > 0 ? 'استئناف التلاوة بالمايك' : 'ابدأ التلاوة بصوتك'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={stopListening}
-                className="inline-flex items-center gap-2 rounded-xl bg-wird-danger px-5 py-3 text-sm font-bold text-white shadow-calm"
-              >
-                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-white" />
-                <MicOff className="h-4 w-4" />
-                <span>إيقاف الميكروفون (جاري الاستماع...)</span>
-              </button>
-            )}
+      {/* Mobile-First Ergonomic Control Dock */}
+      <section className="wird-card space-y-3.5 p-4 sm:p-5">
+        {/* Primary Action Row */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          {!isListening ? (
+            <button
+              type="button"
+              onClick={startListening}
+              disabled={isCompleted}
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-wird-emerald px-5 py-3 text-sm font-bold text-white shadow-calm transition hover:bg-wird-emeraldHover disabled:opacity-50 sm:w-auto"
+            >
+              <Mic className="h-4 w-4" />
+              <span>{revealedCount > 0 ? 'استئناف التلاوة بالمايك' : 'ابدأ التلاوة بصوتك'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={stopListening}
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-wird-danger px-5 py-3 text-sm font-bold text-white shadow-calm sm:w-auto"
+            >
+              <span className="h-2.5 w-2.5 animate-ping rounded-full bg-white" />
+              <MicOff className="h-4 w-4" />
+              <span>إيقاف الميكروفون (جاري الاستماع...)</span>
+            </button>
+          )}
 
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <button
               type="button"
               onClick={() => revealNextWord(true)}
               disabled={isCompleted}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs font-semibold text-[#c81e1e] transition hover:bg-red-500/20 disabled:opacity-40 dark:text-[#f87171]"
-              title="يكشف الكلمة التالية ويُعلّمها بالأحمر لأنك نسيتها (أو اضغط Space)"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-[#c81e1e] transition hover:bg-red-500/20 disabled:opacity-40 dark:text-[#f87171]"
+              title="يكشف الكلمة التالية ويُعلّمها بالأحمر (أو اضغط Space)"
             >
-              <HelpCircle className="h-4 w-4" />
-              <span>تلميح كلمة (تُعلَّم بالأحمر)</span>
+              <HelpCircle className="h-4 w-4 shrink-0" />
+              <span>تلميح كلمة</span>
             </button>
 
             <button
               type="button"
               onClick={revealCurrentVerse}
               disabled={isCompleted}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-wird-border bg-wird-surface px-3 py-2.5 text-xs font-medium text-wird-text hover:border-wird-emerald disabled:opacity-40"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-wird-border bg-wird-surface px-3 py-2 text-xs font-medium text-wird-text hover:border-wird-emerald disabled:opacity-40"
             >
-              <Eye className="h-3.5 w-3.5" />
-              <span>كشف الآية الحالية</span>
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span>كشف الآية</span>
             </button>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowTafsirHelper((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                showTafsirHelper
-                  ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
-                  : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
-              }`}
-            >
-              <BookOpenText className="h-3.5 w-3.5" />
-              <span>تفسير الآية</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLogCurrentVerseError}
-              className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-amber hover:border-wird-amber hover:bg-wird-amberSoft/40"
-              title="تسجيل الآية الحالية في دفتر الأخطاء"
-            >
-              <NotebookPen className="h-3.5 w-3.5" />
-              <span>تسجيل توقف</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAudioHelper((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-emerald"
-            >
-              <Volume2 className="h-3.5 w-3.5" />
-              <span>سماع الآية</span>
-            </button>
-            <button
-              type="button"
-              onClick={revealAllWords}
-              className="rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-text"
-            >
-              كشف الكل
-            </button>
-            <button
-              type="button"
-              onClick={resetBlankPage}
-              className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:border-wird-emerald hover:text-wird-emerald"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>إفراغ الصفحة</span>
-            </button>
-          </div>
+        {/* Secondary Utility Row */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowTafsirHelper((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              showTafsirHelper
+                ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
+            }`}
+          >
+            <BookOpenText className="h-3.5 w-3.5" />
+            <span>تفسير الآية</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAudioHelper((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-emerald"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            <span>سماع الآية</span>
+          </button>
+          <button
+            type="button"
+            onClick={revealAllWords}
+            className="rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-text"
+          >
+            كشف الكل
+          </button>
+          <button
+            type="button"
+            onClick={resetBlankPage}
+            className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:border-wird-emerald hover:text-wird-emerald"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>إفراغ الصفحة</span>
+          </button>
         </div>
 
         {/* Live Progress Bar */}
@@ -650,11 +727,10 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
               {toArabicDigits(progressPct)}٪)
             </span>
             <span className="text-wird-muted">
-              الآية الحالية: {toArabicDigits(currentVerseNumber)} •{' '}
-              <span className={hintIndices.size > 0 ? 'font-bold text-[#c81e1e] dark:text-[#f87171]' : ''}>
-                كلمات منسية (أحمر): {toArabicDigits(hintIndices.size)}
+              الآية {toArabicDigits(currentVerseNumber)} •{' '}
+              <span className={totalMistakeWords > 0 ? 'font-bold text-[#c81e1e] dark:text-[#f87171]' : ''}>
+                غلطات/منسية: {toArabicDigits(totalMistakeWords)} ({toArabicDigits(mistakesByAyah.length)} آية)
               </span>
-              {!speechSupported && ' • استخدم «تلميح كلمة» أو Space'}
             </span>
           </div>
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-wird-surfaceAlt">
@@ -665,10 +741,16 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           </div>
           {isListening && (
             <div className="rounded-xl bg-wird-emeraldSoft/55 px-3.5 py-2 text-xs text-wird-emerald">
-              <span className="font-bold">الميكروفون يستمع الآن: </span>
+              <span className="font-bold">يستمع الآن: </span>
               <span className="text-wird-text">
                 {heardText ? `«${heardText}»` : 'ابدأ بتلاوة الآية الأولى بصوت واضح...'}
               </span>
+            </div>
+          )}
+          {!speechSupported && !speechError && (
+            <div className="flex items-center gap-2 rounded-xl bg-wird-surfaceAlt px-3.5 py-2 text-xs text-wird-muted">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-wird-amber" />
+              <span>التعرف الصوتي غير مدعوم في هذا المتصفح — يمكنك استخدام أزرار التلميح وكشف الآية للتسميع اليدوي.</span>
             </div>
           )}
           {speechError && (
@@ -677,9 +759,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
               <span>{speechError}</span>
             </div>
           )}
-          {errorLoggedToast && (
-            <p className="text-xs font-semibold text-wird-emerald">{errorLoggedToast}</p>
-          )}
+          {actionToast && <p className="text-xs font-semibold text-wird-emerald">{actionToast}</p>}
         </div>
 
         {showAudioHelper && (
@@ -691,23 +771,19 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
         )}
 
         {showTafsirHelper && (
-          <VerseTafsirBox
-            surahNumber={surahNum}
-            startVerse={currentVerseNumber}
-            compact
-          />
+          <VerseTafsirBox surahNumber={surahNum} startVerse={currentVerseNumber} compact />
         )}
       </section>
 
-      {/* THE BLANK MUSHAF PAGE THAT FILLS AS YOU RECITE */}
-      <section className="wird-card relative overflow-hidden border-2 border-wird-border bg-wird-bg p-6 shadow-calm sm:p-9">
+      {/* THE BLANK MUSHAF PAGE */}
+      <section className="wird-card relative overflow-hidden border-2 border-wird-border bg-wird-bg p-5 shadow-calm sm:p-9">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-wird-border pb-3 text-xs">
           <span className="font-bold text-wird-emerald">سورة {surahMeta.nameArabic}</span>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-wird-muted">اضغط أي كلمة ظاهرة لسماع نطقها منفردةً 🔊</span>
+            <span className="text-[11px] text-wird-muted">اضغط أي كلمة ظاهرة لسماع نطقها 🔊</span>
             <span className="rounded-full bg-wird-goldSoft px-3 py-0.5 font-semibold text-wird-gold">
               الآيات {toArabicDigits(startVerse)} – {toArabicDigits(endVerse)}
-              {passageVerses[0] ? ` • صفحة ${toArabicDigits(passageVerses[0].page)}` : ''}
+              {passageVerses[0] ? ` • ص ${toArabicDigits(passageVerses[0].page)}` : ''}
             </span>
           </div>
         </div>
@@ -718,15 +794,18 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           </p>
         )}
 
-        <div className={`quran-text ${fontSizeClass} min-h-[260px] text-justify leading-[2.55] text-wird-text`}>
+        <div className={`quran-text ${fontSizeClass} min-h-[240px] text-justify leading-[2.55] text-wird-text`}>
           {versesGrouped.map(([vNum, vWords]) => {
             const verseComplete = vWords.every((w) => w.globalIndex < revealedCount);
+            const verseHasErrors = vWords.some(
+              (w) => w.globalIndex < revealedCount && errorIndices.has(w.globalIndex)
+            );
             return (
               <React.Fragment key={vNum}>
                 {vWords.map((w) => {
                   const isRevealed = w.globalIndex < revealedCount;
                   const isNextCursor = w.globalIndex === revealedCount;
-                  const wasHinted = hintIndices.has(w.globalIndex);
+                  const isMarkedRed = errorIndices.has(w.globalIndex);
                   const wbwIdx = w.token.wbwAudioIndex;
                   const wKey = wbwIdx !== null ? buildWordAudioKey(surahNum, vNum, wbwIdx) : null;
                   const isPlayingWord = Boolean(wKey && activeWordKey === wKey);
@@ -749,11 +828,11 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                             }
                           }}
                           className={`word-reveal-anim quran-word-btn ${
-                            wasHinted ? 'word-forgotten-red' : ''
+                            isMarkedRed ? 'word-forgotten-red' : ''
                           } ${isPlayingWord ? 'quran-word-playing' : ''}`}
                           title={
-                            wasHinted
-                              ? 'كلمة منسية (مُعلَّمة بالأحمر) — اضغط لسماع نطقها فقط'
+                            isMarkedRed
+                              ? 'كلمة منسية / متخطّاة (مُعلَّمة بالأحمر) — اضغط لسماع نطقها فقط'
                               : 'اضغط لسماع نطق هذه الكلمة فقط'
                           }
                         >
@@ -777,19 +856,20 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                             ? 'cursor-pointer border-b-2 border-wird-emerald bg-wird-emeraldSoft/45 hover:bg-wird-emeraldSoft'
                             : 'cursor-default border-b border-dashed border-wird-border/75 bg-wird-surfaceAlt/45'
                         }`}
-                        aria-label={isNextCursor ? 'اضغط لكشف الكلمة التالية وتحديدها بالأحمر' : 'كلمة مخفية'}
-                        title={
-                          isNextCursor
-                            ? 'الكلمة المطلوبة الآن — اتلُها بصوتك أو اضغط لتلميحها بالأحمر'
-                            : undefined
-                        }
+                        aria-label={isNextCursor ? 'اضغط لتلميح الكلمة التالية بالأحمر' : 'كلمة مخفية'}
                       />{' '}
                     </React.Fragment>
                   );
                 })}
                 <span
-                  className={`ayah-end-mark ${verseComplete ? '' : 'opacity-45'}`}
-                  aria-label={`نهاية الآية ${vNum}`}
+                  className={`ayah-end-mark ${
+                    verseHasErrors
+                      ? '!text-[#c81e1e] dark:!text-[#f87171]'
+                      : verseComplete
+                      ? ''
+                      : 'opacity-45'
+                  }`}
+                  title={verseHasErrors ? 'هذه الآية تحتوي على كلمات مغلوطة أو منسية' : undefined}
                 >
                   ﴿{toArabicDigits(vNum)}﴾
                 </span>{' '}
@@ -798,50 +878,115 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           })}
         </div>
 
-        {/* Forgotten / Hinted Red Words Summary Box */}
-        {forgottenWordsList.length > 0 && (
-          <div className="mt-6 rounded-2xl border border-red-500/35 bg-red-500/5 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* COMPREHENSIVE END-OF-RECITATION MISTAKES COLLECTOR */}
+        {mistakesByAyah.length > 0 && (
+          <div className="mt-6 space-y-4 rounded-2xl border border-red-500/35 bg-red-500/5 p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-bold text-[#c81e1e] dark:text-[#f87171]">
-                  الكلمات المنسية في هذا التسميع ({toArabicDigits(forgottenWordsList.length)} كلمة مُعلَّمة بالأحمر)
-                </p>
-                <p className="text-[11px] text-wird-muted">
-                  اضغط على أي كلمة منسية لسماع نطقها منفردةً، أو احفظها مباشرة في دفتر الأخطاء
+                <h3 className="text-sm font-bold text-[#c81e1e] dark:text-[#f87171]">
+                  تجميع الغلطات والكلمات المنسية ({toArabicDigits(mistakesByAyah.length)} آية •{' '}
+                  {toArabicDigits(totalMistakeWords)} كلمة)
+                </h3>
+                <p className="mt-0.5 text-[11px] text-wird-muted">
+                  نسبة الإتقان حتى الآن: <strong className="text-wird-text">{toArabicDigits(accuracyPct)}٪</strong> —
+                  اضغط على أي كلمة حمراء لسماع نطقها منفردةً 🔊
                 </p>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSaveAllMistakesToNotebook}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#c81e1e] px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90 dark:bg-red-500/85"
+                >
+                  <NotebookPen className="h-3.5 w-3.5" />
+                  <span>حفظ الكل في دفتر الأخطاء</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateFlashcardsForMistakeAyahs}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-wird-emerald/40 bg-wird-surface px-3 py-2 text-xs font-semibold text-wird-emerald hover:bg-wird-emeraldSoft"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>تحويلها لفلاش كاردز</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyMistakesSummary}
+                  className="inline-flex items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2.5 py-2 text-xs font-medium text-wird-muted hover:text-wird-text"
+                  title="نسخ قائمة الغلطات"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>نسخ</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Grouped per-Ayah Mistake Breakdown */}
+            <div className="space-y-2.5">
+              {mistakesByAyah.map(([vNum, wList]) => {
+                const fullVerseWordsCount = words.filter((w) => w.verseNumber === vNum).length;
+                const fullAyahSkipped = wList.length >= fullVerseWordsCount;
+                return (
+                  <div
+                    key={vNum}
+                    className="rounded-xl border border-red-500/25 bg-wird-surface p-3"
+                  >
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[#c81e1e] dark:text-[#f87171]">
+                          سورة {surahMeta.nameArabic} — الآية {toArabicDigits(vNum)}
+                        </span>
+                        {fullAyahSkipped && (
+                          <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-[#c81e1e] dark:text-[#f87171]">
+                            آية متخطّاة / ملتبسة بالكامل
+                          </span>
+                        )}
+                      </div>
+                      <VerseAudioMiniPlayer
+                        surahNumber={surahNum}
+                        startVerse={vNum}
+                        compact
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {wList.map((fw) => (
+                        <button
+                          key={fw.globalIndex}
+                          type="button"
+                          onClick={() => {
+                            if (fw.token.wbwAudioIndex !== null) {
+                              playSingleWordAudio(
+                                surahNum,
+                                fw.verseNumber,
+                                fw.token.wbwAudioIndex,
+                                settings.playbackSpeed
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-1 transition hover:border-red-500"
+                          title="اضغط لسماع نطق هذه الكلمة فقط"
+                        >
+                          <Volume2 className="h-3 w-3 text-[#c81e1e] dark:text-[#f87171]" />
+                          <span className="quran-text text-base leading-none text-[#c81e1e] dark:text-[#f87171]">
+                            {fw.token.plain}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {actionToast && actionToast.includes('بطاقة فلاش كارد') && (
               <button
                 type="button"
-                onClick={handleSaveAllForgottenToNotebook}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#c81e1e] px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90 dark:bg-red-500/80"
+                onClick={() => openFlashcardsWithFilter('due')}
+                className="text-xs font-bold text-wird-emerald underline"
               >
-                <NotebookPen className="h-3.5 w-3.5" />
-                <span>حفظ المنسية في دفتر الأخطاء</span>
+                افتح بطاقات المراجعة الآن ←
               </button>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {forgottenWordsList.map((fw) => (
-                <button
-                  key={fw.globalIndex}
-                  type="button"
-                  onClick={() => {
-                    if (fw.token.wbwAudioIndex !== null) {
-                      playSingleWordAudio(surahNum, fw.verseNumber, fw.token.wbwAudioIndex, settings.playbackSpeed);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/35 bg-wird-surface px-3 py-1.5 transition hover:border-red-500"
-                  title="اضغط لسماع نطق الكلمة فقط"
-                >
-                  <Volume2 className="h-3.5 w-3.5 text-[#c81e1e] dark:text-[#f87171]" />
-                  <span className="quran-text text-lg leading-none text-[#c81e1e] dark:text-[#f87171]">
-                    {fw.token.plain}
-                  </span>
-                  <span className="text-[10px] text-wird-muted">
-                    (آية {toArabicDigits(fw.verseNumber)})
-                  </span>
-                </button>
-              ))}
-            </div>
+            )}
           </div>
         )}
 
@@ -852,21 +997,34 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
               <CheckCircle2 className="h-7 w-7 shrink-0 text-wird-emerald" />
               <div>
                 <p className="text-sm font-bold text-wird-emerald">
-                  ما شاء الله! أتممت تسميع المقطع بالكامل
+                  ما شاء الله! أتممت تسميع المقطع (نسبة الإتقان: {toArabicDigits(accuracyPct)}٪)
                 </p>
                 <p className="text-xs text-wird-muted">
-                  إجمالي الكلمات: {toArabicDigits(words.length)} • كلمات منسية (بالأحمر):{' '}
-                  {toArabicDigits(hintIndices.size)}
+                  إجمالي الكلمات: {toArabicDigits(words.length)} • غلطات/منسية بالأحمر:{' '}
+                  {toArabicDigits(totalMistakeWords)} ({toArabicDigits(mistakesByAyah.length)} آية)
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              {mistakesByAyah.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstErrV = mistakesByAyah[0][0];
+                    const lastErrV = mistakesByAyah[mistakesByAyah.length - 1][0];
+                    applySelection(surahNum, firstErrV, lastErrV);
+                  }}
+                  className="rounded-xl border border-red-500/40 bg-wird-surface px-4 py-2 text-xs font-semibold text-[#c81e1e] hover:bg-red-500/10 dark:text-[#f87171]"
+                >
+                  إعادة تسميع نطاق الغلطات فقط
+                </button>
+              )}
               <button
                 type="button"
                 onClick={resetBlankPage}
                 className="rounded-xl border border-wird-emerald/40 bg-wird-surface px-4 py-2 text-xs font-semibold text-wird-emerald hover:bg-wird-emerald hover:text-white"
               >
-                إعادة التسميع مجدداً
+                إعادة المقطع كاملاً
               </button>
               {onPassageCompleted && (
                 <button
@@ -877,7 +1035,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
                       startVerse,
                       endVerse,
                       totalWords: words.length,
-                      hintsUsed: hintIndices.size,
+                      hintsUsed: totalMistakeWords,
                     })
                   }
                   className="rounded-xl bg-wird-emerald px-5 py-2 text-xs font-bold text-white hover:bg-wird-emeraldHover"
@@ -895,8 +1053,8 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-wird-gold" />
         <p>
           <strong className="text-wird-text">ملاحظة منهجية:</strong> المطابقة الصوتية هنا أداة مساعدة لإظهار الكلمات
-          على الصفحة الفارغة أثناء التسميع الذاتي ومراجعة الحفظ، ولا تُغني عن التلقي والمشافهة على معلم متقن لضبط
-          أحكام التجويد وصحة القراءة.
+          ورصد التوقفات أثناء التسميع الذاتي ومراجعة الحفظ، ولا تُغني عن التلقي والمشافهة على معلم متقن لضبط أحكام
+          التجويد وصحة القراءة.
         </p>
       </div>
     </div>

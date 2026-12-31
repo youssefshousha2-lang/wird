@@ -5,6 +5,7 @@ import { WirdLogoMark } from './components/WirdLogoMark';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { DashboardView } from './views/DashboardView';
 import { DailySessionView } from './views/DailySessionView';
+import { StudyPlannerView } from './views/StudyPlannerView';
 import { FlashcardsView } from './views/FlashcardsView';
 import { QuranLibraryView } from './views/QuranLibraryView';
 import { ErrorNotebookView } from './views/ErrorNotebookView';
@@ -55,6 +56,8 @@ export const App: React.FC = () => {
         return <DashboardView />;
       case 'session':
         return <DailySessionView />;
+      case 'planner':
+        return <StudyPlannerView />;
       case 'flashcards':
         return <FlashcardsView />;
       case 'library':

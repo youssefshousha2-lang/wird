@@ -93,6 +93,17 @@ create table if not exists public.bookmarks (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.study_plans (
+  id text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null,
+  goal text not null check (goal in ('memorize', 'review')),
+  scope_type text not null check (scope_type in ('full_quran', 'juz', 'juz_range', 'surah', 'page_range')),
+  plan_payload jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- Enable Row-Level Security on every user table
 alter table public.wird_profiles enable row level security;
 alter table public.memorized_passages enable row level security;
@@ -100,6 +111,7 @@ alter table public.flashcards enable row level security;
 alter table public.review_sessions enable row level security;
 alter table public.error_notes enable row level security;
 alter table public.bookmarks enable row level security;
+alter table public.study_plans enable row level security;
 
 -- Owner-only policies
 create policy "Users manage own profile" on public.wird_profiles
@@ -118,4 +130,7 @@ create policy "Users manage own error notes" on public.error_notes
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create policy "Users manage own bookmarks" on public.bookmarks
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "Users manage own study plans" on public.study_plans
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

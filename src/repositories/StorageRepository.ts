@@ -6,6 +6,7 @@ import type {
   MemorizedPassage,
   ReviewSession,
   SavedSessionProgress,
+  StudyPlan,
   User,
   UserSettings,
 } from '../types/models';
@@ -18,6 +19,7 @@ export interface WirdSnapshot {
   sessions: ReviewSession[];
   errorNotes: ErrorNote[];
   bookmarks: Bookmark[];
+  studyPlans: StudyPlan[];
   activeSession: SavedSessionProgress | null;
 }
 
@@ -49,6 +51,9 @@ export interface StorageRepository {
 
   saveBookmark(bookmark: Bookmark): Promise<void>;
   deleteBookmark(id: string): Promise<void>;
+
+  saveStudyPlan(plan: StudyPlan): Promise<void>;
+  deleteStudyPlan(id: string): Promise<void>;
 
   saveActiveSession(progress: SavedSessionProgress | null): Promise<void>;
 

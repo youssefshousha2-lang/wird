@@ -35,14 +35,17 @@ const SPEEDS = [0.75, 1, 1.25];
 const VERSE_REPEAT_OPTIONS = [1, 3, 5, 0]; // 0 means infinite single-verse loop
 
 export const AudioRecitationView: React.FC = () => {
-  const { quranMeta, quranUthmani, settings, updateSettings, audioTarget } = useWird();
+  const { quranMeta, quranUthmani, settings, updateSettings, audioTarget, setAudioSelection } =
+    useWird();
 
-  const [studioMode, setStudioMode] = useState<'recite_test' | 'listen'>(
-    audioTarget?.mode ?? 'recite_test'
-  );
-  const [surahNum, setSurahNum] = useState(audioTarget?.surahNumber ?? 67);
-  const [startVerse, setStartVerse] = useState(audioTarget?.startVerse ?? 1);
-  const [endVerse, setEndVerse] = useState(audioTarget?.endVerse ?? 12);
+  const studioMode = audioTarget.mode;
+  const surahNum = audioTarget.surahNumber;
+  const startVerse = audioTarget.startVerse;
+  const endVerse = audioTarget.endVerse;
+
+  const setStudioMode = (mode: 'recite_test' | 'listen') => setAudioSelection({ mode });
+  const setStartVerse = (v: number) => setAudioSelection({ startVerse: v });
+  const setEndVerse = (v: number) => setAudioSelection({ endVerse: v });
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeVerse, setActiveVerse] = useState(startVerse);
@@ -76,16 +79,8 @@ export const AudioRecitationView: React.FC = () => {
   }, [repeatPassage]);
 
   useEffect(() => {
-    if (audioTarget) {
-      setSurahNum(audioTarget.surahNumber);
-      setStartVerse(audioTarget.startVerse);
-      setEndVerse(audioTarget.endVerse);
-      setActiveVerse(audioTarget.startVerse);
-      if (audioTarget.mode) {
-        setStudioMode(audioTarget.mode);
-      }
-    }
-  }, [audioTarget]);
+    setActiveVerse(audioTarget.startVerse);
+  }, [audioTarget.surahNumber, audioTarget.startVerse]);
 
   const surahMeta = quranMeta?.surahs[surahNum - 1];
   const reciter = getReciterById(settings.preferredReciterId);
@@ -325,6 +320,13 @@ export const AudioRecitationView: React.FC = () => {
             initialSurahNumber={surahNum}
             initialStartVerse={startVerse}
             initialEndVerse={endVerse}
+            onSelectionChange={(sel) =>
+              setAudioSelection({
+                surahNumber: sel.surahNumber,
+                startVerse: sel.startVerse,
+                endVerse: sel.endVerse,
+              })
+            }
           />
           <QuranAttributionBadge />
         </>
@@ -345,9 +347,11 @@ export const AudioRecitationView: React.FC = () => {
                     stopPlayback();
                     const nextS = Number(e.target.value);
                     const maxV = quranMeta.surahs[nextS - 1]?.ayahCount ?? 1;
-                    setSurahNum(nextS);
-                    setStartVerse(1);
-                    setEndVerse(Math.min(maxV, 12));
+                    setAudioSelection({
+                      surahNumber: nextS,
+                      startVerse: 1,
+                      endVerse: Math.min(maxV, 12),
+                    });
                     setActiveVerse(1);
                   }}
                   className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"

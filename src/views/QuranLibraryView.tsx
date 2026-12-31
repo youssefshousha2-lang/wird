@@ -48,6 +48,7 @@ export const QuranLibraryView: React.FC = () => {
     flashcards,
     bookmarks,
     libraryTarget,
+    setLibrarySelection,
     upsertPassage,
     removePassage,
     toggleBookmark,
@@ -60,6 +61,12 @@ export const QuranLibraryView: React.FC = () => {
 
   const [selectedSurahNum, setSelectedSurahNum] = useState<number>(libraryTarget?.surahNumber ?? 1);
   const [highlightVerse, setHighlightVerse] = useState<number | null>(libraryTarget?.verseNumber ?? null);
+
+  const selectSurah = (num: number, verse?: number) => {
+    setSelectedSurahNum(num);
+    setHighlightVerse(verse ?? null);
+    setLibrarySelection(num, verse);
+  };
   const [sidebarTab, setSidebarTab] = useState<'surahs' | 'juzs' | 'bookmarks' | 'search'>('surahs');
   const [surahFilter, setSurahFilter] = useState('');
   const [selectedJuz, setSelectedJuz] = useState<number | null>(null);
@@ -356,10 +363,7 @@ export const QuranLibraryView: React.FC = () => {
                     <button
                       key={s.number}
                       type="button"
-                      onClick={() => {
-                        setSelectedSurahNum(s.number);
-                        setHighlightVerse(null);
-                      }}
+                      onClick={() => selectSurah(s.number)}
                       className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-right transition ${
                         active
                           ? 'bg-wird-emerald text-white'
@@ -421,10 +425,7 @@ export const QuranLibraryView: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedSurahNum(juz.startSurah);
-                          setHighlightVerse(juz.startAyah);
-                        }}
+                        onClick={() => selectSurah(juz.startSurah, juz.startAyah)}
                         className="rounded-lg bg-wird-emeraldSoft px-2.5 py-1 text-[11px] font-semibold text-wird-emerald hover:bg-wird-emerald hover:text-white"
                       >
                         فتح
@@ -464,10 +465,7 @@ export const QuranLibraryView: React.FC = () => {
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedSurahNum(bm.surahNumber);
-                          setHighlightVerse(bm.verseNumber);
-                        }}
+                        onClick={() => selectSurah(bm.surahNumber, bm.verseNumber)}
                         className="text-right"
                       >
                         <p className="text-xs font-semibold text-wird-emerald">
@@ -517,10 +515,7 @@ export const QuranLibraryView: React.FC = () => {
                   <button
                     key={`${hit.surahNumber}:${hit.verseNumber}`}
                     type="button"
-                    onClick={() => {
-                      setSelectedSurahNum(hit.surahNumber);
-                      setHighlightVerse(hit.verseNumber);
-                    }}
+                    onClick={() => selectSurah(hit.surahNumber, hit.verseNumber)}
                     className="w-full rounded-xl border border-wird-border p-3 text-right transition hover:border-wird-emerald"
                   >
                     <div className="flex items-center justify-between text-[11px] font-semibold text-wird-emerald">

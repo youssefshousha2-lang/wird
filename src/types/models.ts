@@ -25,12 +25,61 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export type AppView =
   | 'dashboard'
   | 'session'
+  | 'planner'
   | 'flashcards'
   | 'library'
   | 'errors'
   | 'audio'
   | 'progress'
   | 'settings';
+
+export type StudyPlanGoal = 'memorize' | 'review';
+export type StudyPlanScopeType = 'full_quran' | 'juz' | 'juz_range' | 'surah' | 'page_range';
+export type StudyPlanDirection = 'forward' | 'reverse';
+
+export interface StudyPlanSurahSegment {
+  surahNumber: number;
+  startVerse: number;
+  endVerse: number;
+  verseCount: number;
+}
+
+export interface StudyPlanDay {
+  dayNumber: number;
+  scheduledDate: string; // YYYY-MM-DD local date
+  startPage: number;
+  endPage: number;
+  pageCount: number;
+  verseCount: number;
+  estimatedMinutes: number;
+  segments: StudyPlanSurahSegment[];
+  completedAt: string | null;
+}
+
+export interface StudyPlan {
+  id: string;
+  title: string;
+  goal: StudyPlanGoal;
+  scopeType: StudyPlanScopeType;
+  startJuz?: number;
+  endJuz?: number;
+  surahNumber?: number;
+  startPage: number;
+  endPage: number;
+  direction: StudyPlanDirection;
+  totalDays: number;
+  totalPages: number;
+  totalVerses: number;
+  pagesPerDay: number;
+  versesPerDay: number;
+  minutesPerPage: number;
+  dailyMinutes: number;
+  startDate: string;
+  endDate: string;
+  days: StudyPlanDay[];
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type SessionPhaseId = 'warmup' | 'active_recall' | 'error_review' | 'recitation';
 
@@ -321,4 +370,5 @@ export interface BackupPayload {
   sessions: ReviewSession[];
   errorNotes: ErrorNote[];
   bookmarks: Bookmark[];
+  studyPlans?: StudyPlan[];
 }

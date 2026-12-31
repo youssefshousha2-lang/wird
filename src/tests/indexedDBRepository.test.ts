@@ -9,6 +9,7 @@ import type {
   MemorizedPassage,
   ReviewSession,
   SavedSessionProgress,
+  StudyPlan,
   User,
 } from '../types/models';
 
@@ -81,6 +82,41 @@ describe('IndexedDBRepository Persistence & Backup', () => {
       label: 'بداية سورة الملك',
       createdAt: '2026-12-31T08:00:00.000Z',
     };
+    const plan: StudyPlan = {
+      id: 'plan-1',
+      title: 'خطة مراجعة جزء عمّ في ٧ أيام',
+      goal: 'review',
+      scopeType: 'juz',
+      startJuz: 30,
+      endJuz: 30,
+      startPage: 582,
+      endPage: 604,
+      direction: 'forward',
+      totalDays: 7,
+      totalPages: 22.8,
+      totalVerses: 564,
+      pagesPerDay: 3.3,
+      versesPerDay: 81,
+      minutesPerPage: 5,
+      dailyMinutes: 16,
+      startDate: '2026-12-31',
+      endDate: '2027-01-06',
+      days: [
+        {
+          dayNumber: 1,
+          scheduledDate: '2026-12-31',
+          startPage: 582,
+          endPage: 585,
+          pageCount: 3.3,
+          verseCount: 86,
+          estimatedMinutes: 16,
+          segments: [{ surahNumber: 78, startVerse: 1, endVerse: 40, verseCount: 40 }],
+          completedAt: null,
+        },
+      ],
+      createdAt: '2026-12-31T08:00:00.000Z',
+      updatedAt: '2026-12-31T08:00:00.000Z',
+    };
     const active: SavedSessionProgress = {
       id: 'active',
       sessionId: 'sess-2',
@@ -113,6 +149,7 @@ describe('IndexedDBRepository Persistence & Backup', () => {
     await repo.saveSession(session);
     await repo.saveErrorNote(errNote);
     await repo.saveBookmark(bookmark);
+    await repo.saveStudyPlan(plan);
     await repo.saveActiveSession(active);
 
     const loaded = await repo.loadAll();
@@ -122,6 +159,7 @@ describe('IndexedDBRepository Persistence & Backup', () => {
     expect(loaded.sessions).toHaveLength(1);
     expect(loaded.errorNotes).toHaveLength(1);
     expect(loaded.bookmarks).toHaveLength(1);
+    expect(loaded.studyPlans).toHaveLength(1);
     expect(loaded.activeSession?.elapsedSeconds).toBe(420);
 
     // Export -> Clear -> Import round-trip
@@ -139,6 +177,8 @@ describe('IndexedDBRepository Persistence & Backup', () => {
     expect(restored.passages[0].surahNumber).toBe(67);
     expect(restored.errorNotes[0].note).toContain('الملك');
     expect(restored.bookmarks).toHaveLength(1);
+    expect(restored.studyPlans).toHaveLength(1);
+    expect(restored.studyPlans[0].totalDays).toBe(7);
 
     // Rejects invalid backup payload
     await expect(
