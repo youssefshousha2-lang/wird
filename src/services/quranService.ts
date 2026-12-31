@@ -2,6 +2,7 @@ import type {
   JuzRange,
   QuranMetaDataset,
   QuranSearchDataset,
+  QuranTafsirDataset,
   QuranTajweedDataset,
   QuranUthmaniDataset,
   QuranVerse,
@@ -13,6 +14,7 @@ let metaCache: QuranMetaDataset | null = null;
 let uthmaniCache: QuranUthmaniDataset | null = null;
 let searchCache: QuranSearchDataset | null = null;
 let tajweedCache: QuranTajweedDataset | null = null;
+let tafsirCache: QuranTafsirDataset | null = null;
 
 export async function loadQuranMeta(): Promise<QuranMetaDataset> {
   if (metaCache) return metaCache;
@@ -56,6 +58,26 @@ export async function loadQuranTajweed(): Promise<QuranTajweedDataset> {
 
 export function getTajweedVerseMarkup(
   dataset: QuranTajweedDataset | null,
+  surahNumber: number,
+  verseNumber: number
+): string | undefined {
+  const surah = dataset?.surahs[surahNumber - 1];
+  if (!surah) return undefined;
+  return surah.verses[verseNumber - 1];
+}
+
+export async function loadQuranTafsirMuyassar(): Promise<QuranTafsirDataset> {
+  if (tafsirCache) return tafsirCache;
+  const res = await fetch('./data/quran-tafsir-muyassar.json');
+  if (!res.ok) {
+    throw new Error(`تعذّر تحميل بيانات التفسير الميسّر (${res.status})`);
+  }
+  tafsirCache = (await res.json()) as QuranTafsirDataset;
+  return tafsirCache;
+}
+
+export function getTafsirForVerse(
+  dataset: QuranTafsirDataset | null,
   surahNumber: number,
   verseNumber: number
 ): string | undefined {

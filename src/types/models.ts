@@ -279,6 +279,24 @@ export interface QuranTajweedDataset {
   }>;
 }
 
+export interface QuranTafsirDataset {
+  source: {
+    id: string;
+    nameArabic: string;
+    publisherArabic: string;
+    sourceName: string;
+    sourceUrl: string;
+    totalSurahs: number;
+    totalVerses: number;
+    rawSha256: string;
+    compiledAt: string;
+  };
+  surahs: Array<{
+    number: number;
+    verses: string[];
+  }>;
+}
+
 export interface AudioReciter {
   id: string;
   nameArabic: string;

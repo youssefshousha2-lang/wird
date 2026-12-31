@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark as BookmarkIcon,
   BookOpen,
+  BookOpenText,
   CheckCircle2,
   Clock,
   FileText,
@@ -12,6 +13,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
@@ -26,6 +28,7 @@ import { computeSurahMastery } from '../services/srsEngine';
 import { VerseAudioMiniPlayer } from '../components/VerseAudioMiniPlayer';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { TajweedControls } from '../components/TajweedControls';
+import { VerseTafsirBox } from '../components/VerseTafsirBox';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 import type { ErrorCategory, MemorizationStatus, QuranSearchDataset } from '../types/models';
 
@@ -80,6 +83,19 @@ export const QuranLibraryView: React.FC = () => {
   const [noteText, setNoteText] = useState('');
   const [noteCategory, setNoteCategory] = useState<ErrorCategory>('frequently_forgotten');
 
+  // Tafsir display controls (global all-verses toggle + individual verse toggle)
+  const [showAllTafsir, setShowAllTafsir] = useState(false);
+  const [openTafsirVerses, setOpenTafsirVerses] = useState<Set<number>>(new Set());
+
+  const toggleVerseTafsir = (vNum: number) => {
+    setOpenTafsirVerses((prev) => {
+      const next = new Set(prev);
+      if (next.has(vNum)) next.delete(vNum);
+      else next.add(vNum);
+      return next;
+    });
+  };
+
   // Sync incoming navigation target
   useEffect(() => {
     if (libraryTarget) {
@@ -99,6 +115,7 @@ export const QuranLibraryView: React.FC = () => {
       setRangeStart(1);
       setRangeEnd(surahMeta.ayahCount);
       setStatusFeedback(null);
+      setOpenTafsirVerses(new Set());
     }
   }, [surahMeta]);
 
@@ -258,7 +275,22 @@ export const QuranLibraryView: React.FC = () => {
             تصفّح السور الـ ١١٤ والأجزاء الـ ٣٠ بالنص العثماني الموثّق، وحدّد محفوظك وتابع تاريخ مراجعته
           </p>
         </div>
-        <TajweedControls />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAllTafsir((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              showAllTafsir
+                ? 'border-wird-gold bg-wird-goldSoft text-wird-gold shadow-sm'
+                : 'border-wird-border bg-wird-surface text-wird-text hover:border-wird-gold/60'
+            }`}
+            aria-pressed={showAllTafsir}
+          >
+            <BookOpenText className="h-3.5 w-3.5" />
+            <span>{showAllTafsir ? 'التفسير الميسّر: ظاهر' : 'إظهار التفسير الميسّر'}</span>
+          </button>
+          <TajweedControls />
+        </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-12">
@@ -503,6 +535,7 @@ export const QuranLibraryView: React.FC = () => {
                         verseNumber={hit.verseNumber}
                         plainText={hit.uthmaniText}
                         showEndMark={false}
+                        interactiveWords={false}
                       />
                     </p>
                   </button>
@@ -791,6 +824,14 @@ export const QuranLibraryView: React.FC = () => {
 
           {/* Verbatim Uthmani Mushaf Verses Display */}
           <div className="wird-card p-5 sm:p-7">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-wird-surfaceAlt/50 px-3.5 py-2 text-[11px] text-wird-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <Volume2 className="h-3.5 w-3.5 text-wird-emerald" />
+                <span>اضغط على <strong className="text-wird-text">أي كلمة</strong> داخل الآية لسماع نطقها منفردةً فقط</span>
+              </span>
+              <span>التفسير المتاح: التفسير الميسّر</span>
+            </div>
+
             {/* Official Bismillah from Tanzil (shown for every surah that carries it, i.e., all except Al-Fatihah 1 & At-Tawbah 9) */}
             {surahText.bismillah && (
               <div className="mb-6 rounded-xl bg-wird-surfaceAlt/50 py-4 text-center">
@@ -844,6 +885,19 @@ export const QuranLibraryView: React.FC = () => {
                         />
                         <button
                           type="button"
+                          onClick={() => toggleVerseTafsir(verse.number)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                            showAllTafsir || openTafsirVerses.has(verse.number)
+                              ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                              : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
+                          }`}
+                          title="عرض التفسير الميسّر لهذه الآية"
+                        >
+                          <BookOpenText className="h-3.5 w-3.5" />
+                          <span>تفسير</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => toggleBookmark(surahMeta.number, verse.number)}
                           className={`rounded-lg border p-1.5 transition ${
                             isBookmarked
@@ -888,7 +942,7 @@ export const QuranLibraryView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Verbatim Tanzil Uthmani / Verified Tajweed Verse Text */}
+                    {/* Verbatim Tanzil Uthmani / Verified Tajweed Verse Text (click any word to hear pronunciation) */}
                     <p className={`quran-text ${fontSizeClass} text-wird-text`}>
                       <QuranVerseText
                         surahNumber={surahMeta.number}
@@ -896,6 +950,14 @@ export const QuranLibraryView: React.FC = () => {
                         plainText={verse.text}
                       />
                     </p>
+
+                    {(showAllTafsir || openTafsirVerses.has(verse.number)) && (
+                      <VerseTafsirBox
+                        surahNumber={surahMeta.number}
+                        startVerse={verse.number}
+                        compact
+                      />
+                    )}
                   </article>
                 );
               })}

@@ -5,6 +5,7 @@ import { DEFAULT_USER_SETTINGS, type StorageRepository } from '../repositories/S
 import {
   getLocalDateKey,
   loadQuranMeta,
+  loadQuranTafsirMuyassar,
   loadQuranTajweed,
   loadQuranUthmani,
 } from '../services/quranService';
@@ -28,6 +29,7 @@ import type {
   MemorizationStatus,
   MemorizedPassage,
   QuranMetaDataset,
+  QuranTafsirDataset,
   QuranTajweedDataset,
   QuranUthmaniDataset,
   RecallRating,
@@ -57,6 +59,7 @@ interface WirdContextValue {
   quranUthmani: QuranUthmaniDataset | null;
   quranTajweed: QuranTajweedDataset | null;
   tajweedLoading: boolean;
+  quranTafsir: QuranTafsirDataset | null;
 
   // Navigation
   activeView: AppView;
@@ -198,6 +201,7 @@ export const WirdProvider: React.FC<{
   const [quranUthmani, setQuranUthmani] = useState<QuranUthmaniDataset | null>(null);
   const [quranTajweed, setQuranTajweed] = useState<QuranTajweedDataset | null>(null);
   const [tajweedLoading, setTajweedLoading] = useState(false);
+  const [quranTafsir, setQuranTafsir] = useState<QuranTafsirDataset | null>(null);
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
   const [libraryTarget, setLibraryTarget] = useState<LibraryNavigationTarget | null>(null);
@@ -276,6 +280,20 @@ export const WirdProvider: React.FC<{
       cancelled = true;
     };
   }, [isLoading, quranTajweed, settings.tajweedMode]);
+
+  // Prefetch verified Tafsir Al-Muyassar in background so Tafsir opens instantaneously offline
+  useEffect(() => {
+    if (isLoading || quranTafsir) return;
+    let cancelled = false;
+    loadQuranTafsirMuyassar()
+      .then((data) => {
+        if (!cancelled) setQuranTafsir(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoading, quranTafsir]);
 
   const openInLibrary = useCallback((surahNumber: number, verseNumber?: number) => {
     setLibraryTarget({ surahNumber, verseNumber });
@@ -901,6 +919,7 @@ export const WirdProvider: React.FC<{
     quranUthmani,
     quranTajweed,
     tajweedLoading,
+    quranTafsir,
     activeView,
     setActiveView,
     libraryTarget,

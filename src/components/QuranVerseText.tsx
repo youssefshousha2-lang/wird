@@ -1,10 +1,17 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useWird } from '../context/WirdContext';
 import {
   getTajweedVerseMarkup,
   normalizeArabicQuery,
   toArabicDigits,
 } from '../services/quranService';
+import {
+  buildWordAudioKey,
+  computeWbwAudioIndices,
+  isStandaloneWaqfToken,
+  playSingleWordAudio,
+  subscribeWordAudio,
+} from '../services/wordAudioService';
 
 export interface TajweedRuleInfo {
   cssClass: string;
@@ -40,12 +47,10 @@ export interface TajweedSegment {
 export interface TajweedWordToken {
   plain: string;
   segments: TajweedSegment[];
+  /** Exact 1-based Quran.com WBW audio index, or null for standalone waqf marks */
+  wbwAudioIndex: number | null;
 }
 
-/**
- * Safely parses verified Quran.com <tajweed class=...> markup into typed segments
- * without ever using dangerouslySetInnerHTML.
- */
 export function parseTajweedMarkup(markup: string): TajweedSegment[] {
   const segments: TajweedSegment[] = [];
   const regex = /<tajweed\s+class=["']?([a-z0-9_]+)["']?\s*>([\s\S]*?)<\/tajweed>/gi;
@@ -68,33 +73,36 @@ export function parseTajweedMarkup(markup: string): TajweedSegment[] {
 }
 
 /**
- * Splits a Tajweed-annotated verse into word-level tokens while preserving exact
- * per-character Tajweed tags across word boundaries!
- * Used for:
- *  - Verbatim word-sliced flashcard prompts (verse_beginning, continue_verse) WITH Tajweed colors
- *  - Similar-verse diff highlighting WITH Tajweed colors preserved
- *  - Tarteel-style word-by-word live recitation reveal WITH Tajweed colors!
+ * Splits a verse into word-level tokens with exact Tajweed tags AND exact 1-based
+ * Quran.com Word-by-Word audio index aligned with Tanzil Uthmani standalone waqf marks!
  */
 export function splitTajweedIntoWords(
   plainFallback: string,
   tajweedMarkup?: string
 ): TajweedWordToken[] {
+  const wbwIndices = computeWbwAudioIndices(plainFallback);
+
   if (!tajweedMarkup) {
-    return plainFallback
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((w) => ({ plain: w, segments: [{ text: w }] }));
+    const rawTokens = plainFallback.trim().split(/\s+/).filter(Boolean);
+    return rawTokens.map((w, idx) => ({
+      plain: w,
+      segments: [{ text: w }],
+      wbwAudioIndex: isStandaloneWaqfToken(w) ? null : idx + 1,
+    }));
   }
 
   const segments = parseTajweedMarkup(tajweedMarkup);
   const words: TajweedWordToken[] = [];
   let curSegments: TajweedSegment[] = [];
   let curPlain = '';
+  let spokenCounter = 0;
 
   const flush = () => {
     if (curPlain.length > 0) {
-      words.push({ plain: curPlain, segments: curSegments });
+      const isWaqf = isStandaloneWaqfToken(curPlain);
+      const wbwAudioIndex = isWaqf ? null : wbwIndices[spokenCounter] ?? spokenCounter + 1;
+      if (!isWaqf) spokenCounter += 1;
+      words.push({ plain: curPlain, segments: curSegments, wbwAudioIndex });
       curSegments = [];
       curPlain = '';
     }
@@ -138,6 +146,8 @@ interface QuranVerseTextProps {
   plainText: string;
   showEndMark?: boolean;
   forceTajweed?: boolean;
+  /** Enable click-to-pronounce single word audio (default true) */
+  interactiveWords?: boolean;
   /** Optional slice mode for flashcard prompts while still rendering full Tajweed colors */
   sliceMode?: 'beginning' | 'fragment';
   /** Optional comparison verse text for Mutashabihat word-diff highlighting while keeping Tajweed colors */
@@ -151,6 +161,7 @@ export const QuranVerseText: React.FC<QuranVerseTextProps> = ({
   plainText,
   showEndMark = true,
   forceTajweed,
+  interactiveWords = true,
   sliceMode,
   diffAgainstText,
   diffHighlightClass = 'rounded bg-wird-goldSoft/80 px-1 underline decoration-wird-gold decoration-2 underline-offset-8',
@@ -158,23 +169,31 @@ export const QuranVerseText: React.FC<QuranVerseTextProps> = ({
   const { settings, quranTajweed } = useWird();
   const useTajweed = forceTajweed ?? settings.tajweedMode;
 
+  const [activeAudioKey, setActiveAudioKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!interactiveWords) return;
+    return subscribeWordAudio((key) => setActiveAudioKey(key));
+  }, [interactiveWords]);
+
   const tajweedMarkup = useMemo(() => {
     if (!useTajweed || !quranTajweed) return undefined;
     return getTajweedVerseMarkup(quranTajweed, surahNumber, verseNumber);
   }, [quranTajweed, surahNumber, useTajweed, verseNumber]);
 
   const wordTokens = useMemo(() => {
-    if (!sliceMode && !diffAgainstText) return null;
     const all = splitTajweedIntoWords(plainText, tajweedMarkup);
     if (!sliceMode) return all;
-    if (all.length <= 2) return all.slice(0, 1);
+    // Slice only spoken words for flashcard prompts
+    const spoken = all.filter((t) => t.wbwAudioIndex !== null);
+    if (spoken.length <= 2) return spoken.slice(0, 1);
     if (sliceMode === 'beginning') {
-      const count = all.length <= 4 ? 1 : all.length <= 8 ? 2 : 3;
-      return all.slice(0, count);
+      const count = spoken.length <= 4 ? 1 : spoken.length <= 8 ? 2 : 3;
+      return spoken.slice(0, count);
     }
-    const count = Math.max(2, Math.min(all.length - 1, Math.floor(all.length * 0.45)));
-    return all.slice(0, count);
-  }, [diffAgainstText, plainText, sliceMode, tajweedMarkup]);
+    const count = Math.max(2, Math.min(spoken.length - 1, Math.floor(spoken.length * 0.45)));
+    return spoken.slice(0, count);
+  }, [plainText, sliceMode, tajweedMarkup]);
 
   const diffCompareSet = useMemo(() => {
     if (!diffAgainstText) return null;
@@ -187,37 +206,56 @@ export const QuranVerseText: React.FC<QuranVerseTextProps> = ({
     );
   }, [diffAgainstText]);
 
-  const fullSegments = useMemo(() => {
-    if (wordTokens || !tajweedMarkup) return null;
-    return parseTajweedMarkup(tajweedMarkup);
-  }, [tajweedMarkup, wordTokens]);
+  return (
+    <>
+      {wordTokens.map((tok, i) => {
+        const isDiff = diffCompareSet ? !diffCompareSet.has(normalizeArabicQuery(tok.plain)) : false;
+        const canSpeak = interactiveWords && tok.wbwAudioIndex !== null;
+        const wKey =
+          tok.wbwAudioIndex !== null
+            ? buildWordAudioKey(surahNumber, verseNumber, tok.wbwAudioIndex)
+            : null;
+        const isPlaying = Boolean(wKey && activeAudioKey === wKey);
 
-  if (wordTokens) {
-    return (
-      <>
-        {wordTokens.map((tok, i) => {
-          const isDiff = diffCompareSet ? !diffCompareSet.has(normalizeArabicQuery(tok.plain)) : false;
+        if (canSpeak && tok.wbwAudioIndex !== null) {
+          const idxForClick = tok.wbwAudioIndex;
           return (
             <React.Fragment key={i}>
-              <span className={isDiff ? diffHighlightClass : undefined}>
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  playSingleWordAudio(surahNumber, verseNumber, idxForClick, settings.playbackSpeed);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    playSingleWordAudio(surahNumber, verseNumber, idxForClick, settings.playbackSpeed);
+                  }
+                }}
+                title="اضغط لسماع نطق هذه الكلمة فقط"
+                className={`quran-word-btn ${isDiff ? diffHighlightClass : ''} ${
+                  isPlaying ? 'quran-word-playing' : ''
+                }`}
+              >
                 <RenderTajweedSegments segments={tok.segments} />
               </span>
               {i < wordTokens.length - 1 ? ' ' : ''}
             </React.Fragment>
           );
-        })}
-        {showEndMark && (
-          <span className="ayah-end-mark" aria-hidden="true">
-            ﴿{toArabicDigits(verseNumber)}﴾
-          </span>
-        )}
-      </>
-    );
-  }
+        }
 
-  return (
-    <>
-      {fullSegments ? <RenderTajweedSegments segments={fullSegments} /> : plainText}
+        return (
+          <React.Fragment key={i}>
+            <span className={isDiff ? diffHighlightClass : undefined}>
+              <RenderTajweedSegments segments={tok.segments} />
+            </span>
+            {i < wordTokens.length - 1 ? ' ' : ''}
+          </React.Fragment>
+        );
+      })}
       {showEndMark && (
         <span className="ayah-end-mark" aria-hidden="true">
           ﴿{toArabicDigits(verseNumber)}﴾

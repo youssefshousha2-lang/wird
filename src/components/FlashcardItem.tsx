@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  BookOpenText,
   Check,
   Eye,
   NotebookPen,
@@ -20,6 +21,7 @@ import { formatIntervalArabic, previewNextIntervals } from '../services/srsEngin
 import { VerseAudioMiniPlayer } from './VerseAudioMiniPlayer';
 import { QuranVerseText } from './QuranVerseText';
 import { TajweedControls } from './TajweedControls';
+import { VerseTafsirBox } from './VerseTafsirBox';
 import type { CardType, ErrorCategory, Flashcard, RecallRating } from '../types/models';
 
 export const CARD_TYPE_META: Record<
@@ -89,6 +91,7 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
   } = useWird();
 
   const [revealed, setRevealed] = useState(false);
+  const [showTafsir, setShowTafsir] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(card.personalNote ?? '');
   const [noteSavedFeedback, setNoteSavedFeedback] = useState(false);
@@ -98,6 +101,7 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
   // Reset reveal state whenever card changes — NEVER leak answer early!
   useEffect(() => {
     setRevealed(false);
+    setShowTafsir(false);
     setNoteDraft(card.personalNote ?? '');
     setNoteSavedFeedback(false);
     setErrorLoggedFeedback(false);
@@ -390,8 +394,22 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
             {/* Verified Answer Reveal Box */}
             <div className="rounded-2xl border-2 border-wird-emerald/35 bg-wird-emeraldSoft/35 p-5 sm:p-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-wird-emerald">النص القرآني الموثّق (مشروع تنزيل)</span>
+                <span className="font-bold text-wird-emerald">
+                  النص القرآني الموثّق <span className="font-normal text-wird-muted">(اضغط أي كلمة لسماع نطقها)</span>
+                </span>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTafsir((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      showTafsir
+                        ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                        : 'border-wird-border bg-wird-surface text-wird-text hover:border-wird-gold'
+                    }`}
+                  >
+                    <BookOpenText className="h-3.5 w-3.5" />
+                    <span>{showTafsir ? 'إخفاء التفسير' : 'التفسير الميسّر'}</span>
+                  </button>
                   <TajweedControls compact />
                   <button
                     type="button"
@@ -474,6 +492,45 @@ export const FlashcardItem: React.FC<FlashcardItemProps> = ({
                     plainText={primaryVerse.text}
                   />
                 </p>
+              )}
+
+              {/* Verified Tafsir Al-Muyassar inside revealed flashcard */}
+              {showTafsir && (
+                <>
+                  {card.cardType === 'next_verse' && nextVerseObj ? (
+                    <VerseTafsirBox
+                      surahNumber={card.surahNumber}
+                      startVerse={nextVerseObj.number}
+                      compact
+                    />
+                  ) : card.cardType === 'full_passage' ? (
+                    <VerseTafsirBox
+                      surahNumber={card.surahNumber}
+                      startVerse={card.verseNumber}
+                      endVerse={card.endVerseNumber ?? card.verseNumber}
+                      compact
+                    />
+                  ) : card.cardType === 'similar_verses' && card.compareSurahNumber && card.compareVerseNumber ? (
+                    <div className="space-y-2">
+                      <VerseTafsirBox
+                        surahNumber={card.surahNumber}
+                        startVerse={card.verseNumber}
+                        compact
+                      />
+                      <VerseTafsirBox
+                        surahNumber={card.compareSurahNumber}
+                        startVerse={card.compareVerseNumber}
+                        compact
+                      />
+                    </div>
+                  ) : (
+                    <VerseTafsirBox
+                      surahNumber={card.surahNumber}
+                      startVerse={card.verseNumber}
+                      compact
+                    />
+                  )}
+                </>
               )}
             </div>
 

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { VERIFIED_MUTASHABIHAT_PAIRS } from '../data/mutashabihat';
 import { getSurahMushafPages } from '../services/quranService';
+import { computeWbwAudioIndices } from '../services/wordAudioService';
 import type { QuranMetaDataset, QuranUthmaniDataset } from '../types/models';
 
 const rootDir = path.resolve(__dirname, '..', '..');
@@ -121,5 +122,29 @@ describe('Verified Tanzil Quran Text Integrity', () => {
       { page: 563, surahNumber: 67, startVerse: 13, endVerse: 26, verseCount: 14 },
       { page: 564, surahNumber: 67, startVerse: 27, endVerse: 30, verseCount: 4 },
     ]);
+  });
+
+  it('validates offline Tafsir Al-Muyassar parity (114 surahs, 6,236 non-empty entries)', () => {
+    const tafsirPath = path.join(rootDir, 'public', 'data', 'quran-tafsir-muyassar.json');
+    const tafsir = JSON.parse(fs.readFileSync(tafsirPath, 'utf8'));
+    expect(tafsir.surahs).toHaveLength(114);
+    let total = 0;
+    for (let i = 0; i < 114; i++) {
+      expect(tafsir.surahs[i].verses).toHaveLength(meta.surahs[i].ayahCount);
+      for (const entry of tafsir.surahs[i].verses as string[]) {
+        expect(entry.length).toBeGreaterThan(5);
+        total += 1;
+      }
+    }
+    expect(total).toBe(6236);
+  });
+
+  it('computes exact Quran.com WBW audio indices skipping standalone waqf marks (2:2, 2:5, 67:2)', () => {
+    // 2:2 has standalone waqf marks at token 5 & 7 -> spoken words are 1,2,3,4,6,8,9
+    expect(computeWbwAudioIndices(uthmani.surahs[1].verses[1].text)).toEqual([1, 2, 3, 4, 6, 8, 9]);
+    // 2:5 has standalone waqf mark at token 6 -> spoken words are 1,2,3,4,5,7,8,9
+    expect(computeWbwAudioIndices(uthmani.surahs[1].verses[4].text)).toEqual([1, 2, 3, 4, 5, 7, 8, 9]);
+    // 67:2 has standalone waqf mark at token 9 -> spoken words are 1..8, 10, 11, 12
+    expect(computeWbwAudioIndices(uthmani.surahs[66].verses[1].text)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]);
   });
 });

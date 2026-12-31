@@ -80,5 +80,8 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ProjectExe)) {
     throw "WIRD.exe compilation failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "✓ Built standalone WIRD.exe & Mobile PWA bundle successfully:" -ForegroundColor Green
-Get-Item $ProjectExe, $WebZip | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB, 2)}}, FullName
+$DesktopExe = Join-Path ([Environment]::GetFolderPath('Desktop')) "WIRD.exe"
+Copy-Item -Path $ProjectExe -Destination $DesktopExe -Force
+
+Write-Host "✓ Built standalone WIRD.exe (project + Desktop) & Mobile PWA bundle successfully:" -ForegroundColor Green
+Get-Item $ProjectExe, $DesktopExe, $WebZip | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB, 2)}}, FullName

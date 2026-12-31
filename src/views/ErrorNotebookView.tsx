@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  BookOpenText,
   CheckCircle2,
   Eye,
   History,
@@ -16,6 +17,7 @@ import { getVerse, toArabicDigits } from '../services/quranService';
 import { VerseAudioMiniPlayer } from '../components/VerseAudioMiniPlayer';
 import { QuranVerseText } from '../components/QuranVerseText';
 import { TajweedControls } from '../components/TajweedControls';
+import { VerseTafsirBox } from '../components/VerseTafsirBox';
 import { QuranAttributionBadge } from '../components/QuranAttributionBadge';
 import type { ErrorCategory, ErrorNote } from '../types/models';
 
@@ -40,6 +42,16 @@ export const ErrorNotebookView: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ErrorCategory>('all');
   const [showResolved, setShowResolved] = useState(false);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [expandedTafsirIds, setExpandedTafsirIds] = useState<Set<string>>(new Set());
+
+  const toggleNoteTafsir = (id: string) => {
+    setExpandedTafsirIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Add new Error Note Modal
   const [addOpen, setAddOpen] = useState(false);
@@ -356,6 +368,18 @@ export const ErrorNotebookView: React.FC = () => {
                     />
                     <button
                       type="button"
+                      onClick={() => toggleNoteTafsir(note.id)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                        expandedTafsirIds.has(note.id)
+                          ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                          : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
+                      }`}
+                    >
+                      <BookOpenText className="h-3.5 w-3.5" />
+                      <span>تفسير</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => toggleResolved(note)}
                       className="rounded-lg border border-wird-border px-2.5 py-1.5 text-xs font-medium text-wird-text hover:border-wird-emerald"
                     >
@@ -414,6 +438,23 @@ export const ErrorNotebookView: React.FC = () => {
 
                 {/* User Personal Note */}
                 <p className="mt-3 text-sm leading-relaxed text-wird-text">{note.note}</p>
+
+                {expandedTafsirIds.has(note.id) && (
+                  <div className="space-y-2">
+                    <VerseTafsirBox
+                      surahNumber={note.surahNumber}
+                      startVerse={note.verseNumber}
+                      compact
+                    />
+                    {note.compareSurahNumber && note.compareVerseNumber && (
+                      <VerseTafsirBox
+                        surahNumber={note.compareSurahNumber}
+                        startVerse={note.compareVerseNumber}
+                        compact
+                      />
+                    )}
+                  </div>
+                )}
 
                 {/* Mistake & Correction History Toggle */}
                 <div className="mt-3 flex items-center justify-between border-t border-wird-border/60 pt-3 text-xs text-wird-muted">
