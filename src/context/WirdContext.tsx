@@ -44,6 +44,9 @@ import type {
 export interface LibraryNavigationTarget {
   surahNumber: number;
   verseNumber?: number;
+  listenStartVerse?: number;
+  listenEndVerse?: number;
+  openListenPanel?: boolean;
 }
 
 export interface AudioNavigationTarget {
@@ -394,13 +397,29 @@ export const WirdProvider: React.FC<{
       surahNumber: number,
       startVerse: number,
       endVerse?: number,
-      mode: 'recite_test' | 'listen' = 'listen'
+      mode: 'recite_test' | 'listen' = 'recite_test'
     ) => {
+      if (mode === 'listen') {
+        setLibraryTarget({
+          surahNumber,
+          verseNumber: startVerse,
+          listenStartVerse: startVerse,
+          listenEndVerse: endVerse ?? startVerse,
+          openListenPanel: true,
+        });
+        try {
+          localStorage.setItem('wird-library-surah', String(surahNumber));
+        } catch {
+          // ignore
+        }
+        setActiveView('library');
+        return;
+      }
       setAudioSelection({
         surahNumber,
         startVerse,
         endVerse: endVerse ?? startVerse,
-        mode,
+        mode: 'recite_test',
       });
       setActiveView('audio');
     },

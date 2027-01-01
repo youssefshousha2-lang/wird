@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bookmark as BookmarkIcon,
   BookOpen,
   BookOpenText,
@@ -7,8 +8,11 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   FileText,
   Headphones,
+  Info,
   Layers,
   ListFilter,
   Mic,
@@ -16,13 +20,21 @@ import {
   Pause,
   Play,
   Plus,
+  Repeat,
   Search,
   SlidersHorizontal,
+  Square,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
+import {
+  getReciterById,
+  PLAYBACK_SPEEDS,
+  VERIFIED_RECITERS,
+  VERSE_REPEAT_OPTIONS,
+} from '../data/reciters';
 import { useSheikhAyahPlayer } from '../hooks/useSheikhAyahPlayer';
 import {
   getSurahMushafPages,
@@ -51,6 +63,7 @@ export const QuranLibraryView: React.FC = () => {
     quranMeta,
     quranUthmani,
     settings,
+    updateSettings,
     passages,
     flashcards,
     bookmarks,
@@ -105,6 +118,27 @@ export const QuranLibraryView: React.FC = () => {
   // Mobile declutter toggles (keep Mushaf immediately visible at top of phone screen!)
   const [mobileIndexOpen, setMobileIndexOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  // Integrated Listen & Repeat Audio Studio inside the Mushaf!
+  const [listenPanelOpen, setListenPanelOpen] = useState<boolean>(
+    Boolean(libraryTarget?.openListenPanel)
+  );
+  const [listenStartVerse, setListenStartVerse] = useState<number>(
+    libraryTarget?.listenStartVerse ?? 1
+  );
+  const [listenEndVerse, setListenEndVerse] = useState<number>(
+    libraryTarget?.listenEndVerse ?? 7
+  );
+  const [verseRepeatCount, setVerseRepeatCount] = useState<number>(1);
+  const [repeatPassage, setRepeatPassage] = useState<boolean>(false);
+  const [hideTextForRecall, setHideTextForRecall] = useState<boolean>(false);
+  // Personal voice recording for self-review
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
   // Active selected ayah in Full Mushaf Mode (tap ﴿١﴾ to hear Sheikh & access quick verse tools)
   const [selectedMushafVerse, setSelectedMushafVerse] = useState<number | null>(null);
 
@@ -124,6 +158,15 @@ export const QuranLibraryView: React.FC = () => {
       if (libraryTarget.verseNumber) {
         setHighlightVerse(libraryTarget.verseNumber);
       }
+      if (libraryTarget.listenStartVerse !== undefined) {
+        setListenStartVerse(libraryTarget.listenStartVerse);
+      }
+      if (libraryTarget.listenEndVerse !== undefined) {
+        setListenEndVerse(libraryTarget.listenEndVerse);
+      }
+      if (libraryTarget.openListenPanel) {
+        setListenPanelOpen(true);
+      }
     }
   }, [libraryTarget]);
 
@@ -135,10 +178,75 @@ export const QuranLibraryView: React.FC = () => {
     if (surahMeta) {
       setRangeStart(1);
       setRangeEnd(surahMeta.ayahCount);
+      setListenStartVerse(
+        libraryTarget?.surahNumber === surahMeta.number && libraryTarget.listenStartVerse
+          ? Math.max(1, Math.min(surahMeta.ayahCount, libraryTarget.listenStartVerse))
+          : 1
+      );
+      setListenEndVerse((prev) =>
+        libraryTarget?.surahNumber === surahMeta.number && libraryTarget.listenEndVerse
+          ? Math.max(1, Math.min(surahMeta.ayahCount, libraryTarget.listenEndVerse))
+          : prev > 0 && libraryTarget?.surahNumber === surahMeta.number
+          ? Math.min(surahMeta.ayahCount, prev)
+          : surahMeta.ayahCount
+      );
       setStatusFeedback(null);
       setOpenTafsirVerses(new Set());
     }
-  }, [surahMeta]);
+  }, [libraryTarget, surahMeta]);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    };
+  }, [recordedAudioUrl]);
+
+  const startVoiceRecording = async () => {
+    setRecordingError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setRecordingError('المتصفح الحالي لا يدعم التسجيل الصوتي عبر الميكروفون.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+        setRecordedAudioUrl(URL.createObjectURL(blob));
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      recorder.start();
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordTimerRef.current = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+    } catch {
+      setRecordingError('تعذّر الوصول إلى الميكروفون — تأكد من منح الإذن في المتصفح.');
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+  };
+
+  const clearRecording = () => {
+    if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    setRecordedAudioUrl(null);
+    setRecordingSeconds(0);
+  };
 
   // Scroll to highlighted verse when selected
   useEffect(() => {
@@ -283,14 +391,21 @@ export const QuranLibraryView: React.FC = () => {
     setStatusFeedback(`تم حفظ الملاحظة في دفتر الأخطاء (الآية ${toArabicDigits(noteModalVerse)}).`);
   };
 
+  const activeReciter = getReciterById(settings.preferredReciterId);
+  const safeListenStart = Math.max(1, Math.min(surahMeta?.ayahCount ?? 1, listenStartVerse));
+  const safeListenEnd = Math.max(
+    safeListenStart,
+    Math.min(surahMeta?.ayahCount ?? safeListenStart, listenEndVerse)
+  );
+
   const mushafPlayer = useSheikhAyahPlayer({
     surahNumber: selectedSurahNum,
-    startVerse: 1,
-    endVerse: surahMeta?.ayahCount ?? 7,
+    startVerse: safeListenStart,
+    endVerse: safeListenEnd,
     reciterId: settings.preferredReciterId,
     playbackSpeed: settings.playbackSpeed || 1,
-    verseRepeatCount: 1,
-    repeatPassage: false,
+    verseRepeatCount,
+    repeatPassage,
   });
 
   if (!quranMeta || !quranUthmani || !surahMeta || !surahText) {
@@ -302,9 +417,9 @@ export const QuranLibraryView: React.FC = () => {
       {/* Compact Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold text-wird-text sm:text-2xl">المصحف الشريف</h1>
+          <h1 className="text-xl font-bold text-wird-text sm:text-2xl">المصحف والتلاوة</h1>
           <p className="mt-0.5 hidden text-xs text-wird-muted sm:block">
-            يعرض المصحف بصورته الكاملة المتصلة، وعند تفعيل «التفسير الميسّر» يتحوّل تلقائياً إلى عرض آية بآية مع التفسير
+            قراءة المصحف الكامل مع الاستماع والتكرار بصوت ١٢ قارئاً، والتفسير الميسّر آيةً بآية، وإدارة الحفظ
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -629,19 +744,37 @@ export const QuranLibraryView: React.FC = () => {
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 12), 'recite_test')}
+                  onClick={() => mushafPlayer.togglePassagePlay()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-3 py-1.5 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
+                  title={`تشغيل التلاوة بصوت ${activeReciter.nameArabic}`}
                 >
-                  <Mic className="h-3.5 w-3.5" />
-                  <span>تسميع</span>
+                  {mushafPlayer.isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  <span>
+                    {mushafPlayer.isPlaying
+                      ? `إيقاف (${toArabicDigits(mushafPlayer.activeVerse)})`
+                      : 'تشغيل التلاوة'}
+                  </span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 10), 'listen')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emeraldSoft px-3 py-1.5 text-xs font-semibold text-wird-emerald hover:bg-wird-emerald hover:text-white"
+                  onClick={() => setListenPanelOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    listenPanelOpen
+                      ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                      : 'border-wird-border bg-wird-surface text-wird-text hover:border-wird-emerald'
+                  }`}
                 >
-                  <Headphones className="h-3.5 w-3.5" />
-                  <span>استماع</span>
+                  <Headphones className="h-3.5 w-3.5 text-wird-emerald" />
+                  <span>التلاوة والتكرار</span>
+                  {listenPanelOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 12), 'recite_test')}
+                  className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-2.5 py-1.5 text-xs font-medium text-wird-text hover:border-wird-emerald hover:text-wird-emerald"
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  <span>اختبر نفسك</span>
                 </button>
                 <button
                   type="button"
@@ -653,11 +786,194 @@ export const QuranLibraryView: React.FC = () => {
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>إدارة الحفظ والصفحات</span>
+                  <span>الحفظ</span>
                   {mobileToolsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 </button>
               </div>
             </div>
+
+            {/* Integrated Listen, Repeat, Speed & Voice-Recording Studio right inside the Mushaf! */}
+            {listenPanelOpen && (
+              <div className="mt-4 space-y-3.5 border-t border-wird-border pt-4">
+                <div className="grid gap-2.5 sm:grid-cols-4">
+                  <label className="text-xs sm:col-span-2">
+                    <span className="mb-1 block font-medium text-wird-muted">
+                      القارئ ({toArabicDigits(VERIFIED_RECITERS.length)} قارئاً — آية بآية)
+                    </span>
+                    <select
+                      aria-label="اختيار القارئ في المصحف"
+                      value={settings.preferredReciterId}
+                      onChange={(e) => {
+                        mushafPlayer.stopPlayback();
+                        updateSettings({ preferredReciterId: e.target.value });
+                      }}
+                      className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm font-semibold text-wird-text"
+                    >
+                      {VERIFIED_RECITERS.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.nameArabic}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="text-xs">
+                    <span className="mb-1 block font-medium text-wird-muted">من الآية</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={surahMeta.ayahCount}
+                      value={safeListenStart}
+                      onChange={(e) => {
+                        mushafPlayer.stopPlayback();
+                        const v = Math.max(1, Math.min(surahMeta.ayahCount, Number(e.target.value) || 1));
+                        setListenStartVerse(v);
+                        if (v > safeListenEnd) setListenEndVerse(v);
+                      }}
+                      className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                    />
+                  </label>
+
+                  <label className="text-xs">
+                    <span className="mb-1 block font-medium text-wird-muted">إلى الآية</span>
+                    <input
+                      type="number"
+                      min={safeListenStart}
+                      max={surahMeta.ayahCount}
+                      value={safeListenEnd}
+                      onChange={(e) => {
+                        mushafPlayer.stopPlayback();
+                        const v = Math.max(
+                          safeListenStart,
+                          Math.min(surahMeta.ayahCount, Number(e.target.value) || safeListenStart)
+                        );
+                        setListenEndVerse(v);
+                      }}
+                      className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-sm text-wird-text"
+                    />
+                  </label>
+                </div>
+
+                {/* Repeat, Passage Repeat, Speed & Hide Text Controls */}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2.5 py-1.5">
+                    <span className="text-wird-muted">تكرار الآية:</span>
+                    {VERSE_REPEAT_OPTIONS.map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setVerseRepeatCount(cnt)}
+                        className={`rounded-md px-2 py-0.5 font-semibold ${
+                          verseRepeatCount === cnt
+                            ? 'bg-wird-emerald text-white'
+                            : 'text-wird-muted hover:text-wird-text'
+                        }`}
+                      >
+                        {cnt === 0 ? '∞' : `${toArabicDigits(cnt)}×`}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setRepeatPassage((r) => !r)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-medium transition ${
+                      repeatPassage
+                        ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                        : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
+                    }`}
+                  >
+                    <Repeat className="h-3.5 w-3.5" />
+                    <span>تكرار المقطع</span>
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-1 rounded-xl border border-wird-border bg-wird-surface px-2.5 py-1.5">
+                    <span className="text-wird-muted">السرعة:</span>
+                    {PLAYBACK_SPEEDS.map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => updateSettings({ playbackSpeed: spd })}
+                        className={`rounded-md px-1.5 py-0.5 font-semibold ${
+                          settings.playbackSpeed === spd
+                            ? 'bg-wird-emerald text-white'
+                            : 'text-wird-muted hover:text-wird-text'
+                        }`}
+                        dir="ltr"
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setHideTextForRecall((h) => !h)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-medium transition ${
+                      hideTextForRecall
+                        ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                        : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
+                    }`}
+                  >
+                    {hideTextForRecall ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    <span>{hideTextForRecall ? 'النص مخفي للاسترجاع' : 'إخفاء النص للاسترجاع'}</span>
+                  </button>
+                </div>
+
+                {/* Personal Voice Recording Strip */}
+                <div className="rounded-xl border border-wird-border bg-wird-surfaceAlt/50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-wird-text">
+                      <Mic className="h-3.5 w-3.5 text-wird-emerald" />
+                      <span>تسجيل صوتك للمراجعة الذاتية (محلي على جهازك)</span>
+                    </span>
+                    {!isRecording ? (
+                      <button
+                        type="button"
+                        onClick={startVoiceRecording}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-wird-emerald px-3 py-1.5 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
+                      >
+                        <Mic className="h-3.5 w-3.5" />
+                        <span>بدء التسجيل</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={stopVoiceRecording}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-wird-danger px-3 py-1.5 text-xs font-semibold text-white"
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                        <span>إيقاف ({toArabicDigits(recordingSeconds)} ث)</span>
+                      </button>
+                    )}
+                  </div>
+                  {recordingError && <p className="mt-1.5 text-xs text-wird-danger">{recordingError}</p>}
+                  {recordedAudioUrl && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <audio controls src={recordedAudioUrl} className="h-9 max-w-full flex-1" />
+                      <button
+                        type="button"
+                        onClick={clearRecording}
+                        className="rounded-lg border border-wird-border px-2.5 py-1.5 text-xs text-wird-danger hover:bg-wird-dangerSoft"
+                      >
+                        مسح
+                      </button>
+                    </div>
+                  )}
+                  <p className="mt-2 flex items-start gap-1.5 text-[11px] text-wird-muted">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-wird-gold" />
+                    <span>التسجيل الصوتي أداة مساعدة للمراجعة الشخصية فقط ولا يُغني عن المشافهة على معلم متقن.</span>
+                  </p>
+                </div>
+
+                {mushafPlayer.audioError && (
+                  <div className="flex items-center gap-2 rounded-xl bg-wird-dangerSoft px-3.5 py-2 text-xs text-wird-danger">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{mushafPlayer.audioError}</span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {statusFeedback && !mobileToolsOpen && (
               <p className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-wird-emerald">
@@ -921,13 +1237,29 @@ export const QuranLibraryView: React.FC = () => {
             </div>
 
             {/* Official Bismillah from Tanzil */}
-            {surahText.bismillah && (
+            {!hideTextForRecall && surahText.bismillah && (
               <div className="mb-5 rounded-xl bg-wird-surfaceAlt/45 py-3.5 text-center">
                 <p className="quran-text text-2xl text-wird-emerald sm:text-3xl">{surahText.bismillah}</p>
               </div>
             )}
 
-            {!showAllTafsir ? (
+            {hideTextForRecall ? (
+              <div className="rounded-2xl border border-dashed border-wird-border bg-wird-bg p-8 text-center">
+                <Volume2 className="mx-auto h-9 w-9 text-wird-emerald opacity-75" />
+                <p className="mt-3 text-sm font-bold text-wird-text">وضع الاستماع قبل الاسترجاع مفعّل</p>
+                <p className="mx-auto mt-1 max-w-md text-xs text-wird-muted">
+                  استمع لتلاوة {activeReciter.nameArabic} واختبر استحضارك للمقطع من الذاكرة، ثم أظهر النص للتحقق.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setHideTextForRecall(false)}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-5 py-2 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
+                >
+                  <Eye className="h-4 w-4" />
+                  <span>إظهار نص المصحف</span>
+                </button>
+              </div>
+            ) : !showAllTafsir ? (
               /* ── FULL CONTINUOUS MUSHAF MODE (grouped cleanly by Madani Mushaf pages!) ── */
               <div className="space-y-6">
                 {/* Floating Quick Action Strip when user taps any Ayah number in Full Mushaf Mode */}
