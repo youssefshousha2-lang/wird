@@ -3,6 +3,7 @@ import {
   advanceRecitationCursor,
   computeNewSpokenTokens,
   normalizeRecitationWord,
+  pickBestAlternativeTranscript,
   tokenizeArabicTranscript,
   wordsMatchForRecitation,
 } from '../services/recitationMatcher';
@@ -135,5 +136,27 @@ describe('Tarteel-Style Arabic Recitation Alignment Matcher', () => {
     expect(step.newCursor).toBe(0);
     expect(step.skippedIndices).toEqual([]);
     expect(step.stumbledAtCursor).toBe(true);
+  });
+
+  it('matches hard/rare Quranic words with phonetic & tanween ASR variations smoothly without stalling', () => {
+    // Hard Surah An-Naba words + phonetic ASR swaps (ث->س, ص->س, ظ->ض, trailing tanween -ن)
+    expect(wordsMatchForRecitation('سجاجن', 'ثجاجا', false, true)).toBe(true);
+    expect(wordsMatchForRecitation('مرسادن', 'مرصادا', false, true)).toBe(true);
+    expect(wordsMatchForRecitation('المعسرت', 'المعصرت', false, true)).toBe(true);
+    expect(wordsMatchForRecitation('ضلمات', 'ظلمت', false, true)).toBe(true);
+    expect(wordsMatchForRecitation('فسيكفيكهم', 'فسيكفيكهم', false, true)).toBe(true);
+    expect(wordsMatchForRecitation('فسيكفكهم', 'فسيكفيكهم', false, true)).toBe(true);
+
+    // Multi-alternative ASR ranking selects the hypothesis matching the expected Quranic word
+    const expected = ['وانزلنا', 'من', 'المعصرت', 'ماء', 'ثجاجا'];
+    const picked = pickBestAlternativeTranscript(
+      ['و انزلنا من المسارات ماء زجاج', 'وانزلنا من المعصرات ماء ثجاجا'],
+      [],
+      expected,
+      0,
+      { highSensitivity: true }
+    );
+    expect(picked.step.newCursor).toBe(5);
+    expect(picked.step.skippedIndices).toEqual([]);
   });
 });

@@ -38,6 +38,8 @@ export const FlashcardsView: React.FC = () => {
   } = useWird();
 
   const [filter, setFilter] = useState<FilterMode>(flashcardFilterPreset);
+  const [selectedSurah, setSelectedSurah] = useState<number | 'all'>('all');
+  const [showTypeFiltersMobile, setShowTypeFiltersMobile] = useState(false);
   const [viewMode, setViewMode] = useState<'practice' | 'schedule'>('practice');
   const [cardIndex, setCardIndex] = useState(0);
   const [lastFeedback, setLastFeedback] = useState<string | null>(null);
@@ -73,9 +75,39 @@ export const FlashcardsView: React.FC = () => {
     setCardIndex(0);
   }, [flashcardFilterPreset]);
 
+  const surahBuckets = useMemo(() => {
+    const now = new Date();
+    const map = new Map<
+      number,
+      { surahNumber: number; nameArabic: string; total: number; due: number; weak: number }
+    >();
+    for (const c of flashcards) {
+      const cur = map.get(c.surahNumber) ?? {
+        surahNumber: c.surahNumber,
+        nameArabic: quranMeta?.surahs[c.surahNumber - 1]?.nameArabic ?? `${c.surahNumber}`,
+        total: 0,
+        due: 0,
+        weak: 0,
+      };
+      cur.total += 1;
+      if (isCardDue(c, now) || requeueIds.includes(c.id)) cur.due += 1;
+      if (c.mistakeCount > 0 || c.difficulty >= 4) cur.weak += 1;
+      map.set(c.surahNumber, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => a.surahNumber - b.surahNumber);
+  }, [flashcards, quranMeta, requeueIds]);
+
+  // Reset surah selection if that surah no longer has cards
+  useEffect(() => {
+    if (selectedSurah !== 'all' && !surahBuckets.some((b) => b.surahNumber === selectedSurah)) {
+      setSelectedSurah('all');
+    }
+  }, [selectedSurah, surahBuckets]);
+
   const orderedCards = useMemo(() => {
     const now = new Date();
     const list = flashcards.filter((c) => {
+      if (selectedSurah !== 'all' && c.surahNumber !== selectedSurah) return false;
       if (filter === 'all') return true;
       if (filter === 'due') return isCardDue(c, now) || requeueIds.includes(c.id);
       if (filter === 'weak') return c.mistakeCount > 0 || c.difficulty >= 4;
@@ -86,7 +118,7 @@ export const FlashcardsView: React.FC = () => {
         computeCardPriority(b, passages, errorNotes, now) -
         computeCardPriority(a, passages, errorNotes, now)
     );
-  }, [errorNotes, filter, flashcards, passages, requeueIds]);
+  }, [errorNotes, filter, flashcards, passages, requeueIds, selectedSurah]);
 
   const safeIndex = Math.min(cardIndex, Math.max(0, orderedCards.length - 1));
   const currentCard = orderedCards[safeIndex] ?? null;
@@ -125,7 +157,8 @@ export const FlashcardsView: React.FC = () => {
         markPageAsMemorized: pageMarkMemorized,
       });
       setCreateOpen(false);
-      setFilter('full_passage');
+      setSelectedSurah(newSurah);
+      setFilter('all');
       setCardIndex(0);
       setLastFeedback(
         `تم إنشاء ${toArabicDigits(created.length)} بطاقة لصفحة ${toArabicDigits(pageSlice.page)} من سورة ${quranMeta.surahs[newSurah - 1]?.nameArabic ?? ''} (آية ${toArabicDigits(pageSlice.startVerse)}–${toArabicDigits(pageSlice.endVerse)}).`
@@ -147,6 +180,7 @@ export const FlashcardsView: React.FC = () => {
     });
     setCreateOpen(false);
     setNewNote('');
+    setSelectedSurah(newSurah);
     setFilter(newType);
     setCardIndex(0);
   };
@@ -164,19 +198,21 @@ export const FlashcardsView: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header (clean & airy on mobile) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-2xl font-bold text-wird-text">بطاقات الاسترجاع النشط</h1>
-          <p className="mt-0.5 text-xs text-wird-muted">
-            تدريب مركّز بـ ٦ أنماط استرجاع مع جدولة تكرار متباعد شفافة وقابلة للتعديل
+          <h1 className="text-xl font-bold text-wird-text sm:text-2xl">بطاقات الاسترجاع</h1>
+          <p className="mt-0.5 hidden text-xs text-wird-muted sm:block">
+            تدريب مركّز بـ ٦ أنماط استرجاع مقسّمة حسب السور مع جدولة تكرار متباعد شفافة
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <TajweedControls />
-          <div className="inline-flex rounded-xl border border-wird-border bg-wird-surface p-1 text-xs font-medium">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="hidden sm:block">
+            <TajweedControls />
+          </div>
+          <div className="inline-flex rounded-xl border border-wird-border bg-wird-surface p-0.5 text-xs font-medium">
             <button
               type="button"
               onClick={() => setViewMode('practice')}
@@ -189,12 +225,12 @@ export const FlashcardsView: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewMode('schedule')}
-              className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition ${
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
                 viewMode === 'schedule' ? 'bg-wird-emerald text-white' : 'text-wird-muted hover:text-wird-text'
               }`}
             >
               <CalendarClock className="h-3.5 w-3.5" />
-              <span>جدول المراجعة</span>
+              <span>الجدول</span>
             </button>
           </div>
           <button
@@ -203,35 +239,148 @@ export const FlashcardsView: React.FC = () => {
               setCreateMode('page');
               setCreateOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-wird-emerald/40 bg-wird-emeraldSoft/60 px-3.5 py-2 text-xs font-semibold text-wird-emerald transition hover:bg-wird-emerald hover:text-white"
+            className="inline-flex items-center gap-1 rounded-xl border border-wird-emerald/40 bg-wird-emeraldSoft/60 px-3 py-2 text-xs font-semibold text-wird-emerald transition hover:bg-wird-emerald hover:text-white"
           >
             <Plus className="h-4 w-4" />
-            <span>بطاقة صفحة / مخصصة</span>
+            <span>جديد</span>
           </button>
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="flex flex-wrap gap-1.5">
-        {filterChips.map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            onClick={() => {
-              setFilter(chip.id);
-              setCardIndex(0);
-              setLastFeedback(null);
-            }}
-            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-              filter === chip.id
-                ? 'border-wird-emerald bg-wird-emerald text-white'
-                : 'border-wird-border bg-wird-surface text-wird-muted hover:border-wird-emerald/50 hover:text-wird-text'
-            }`}
-          >
-            {chip.label}
-          </button>
-        ))}
-      </div>
+      {/* Surah Breakdown & Filter Bar (choose a single Surah like سورة النبأ to practice ONLY its flashcards!) */}
+      {surahBuckets.length > 0 && (
+        <section className="wird-card space-y-2.5 p-3.5 sm:p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="flashcard-surah-filter"
+                className="shrink-0 text-xs font-bold text-wird-text"
+              >
+                السورة:
+              </label>
+              <select
+                id="flashcard-surah-filter"
+                aria-label="تصفية البطاقات حسب السورة"
+                value={selectedSurah === 'all' ? 'all' : String(selectedSurah)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedSurah(val === 'all' ? 'all' : Number(val));
+                  setCardIndex(0);
+                  setLastFeedback(null);
+                }}
+                className="min-w-0 flex-1 rounded-xl border border-wird-border bg-wird-bg px-3 py-2 text-xs font-semibold text-wird-text outline-none focus:border-wird-emerald sm:w-64 sm:flex-none"
+              >
+                <option value="all">
+                  جميع السور المحفوظة ({toArabicDigits(flashcards.length)} بطاقة)
+                </option>
+                {surahBuckets.map((b) => (
+                  <option key={b.surahNumber} value={b.surahNumber}>
+                    {toArabicDigits(b.surahNumber)}. سورة {b.nameArabic} ({toArabicDigits(b.total)} بطاقة
+                    {b.due > 0 ? ` • ${toArabicDigits(b.due)} مستحقة` : ''})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Primary status tabs + optional type filters */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'due', label: 'المستحقة' },
+                  { id: 'weak', label: 'الضعيفة' },
+                  { id: 'all', label: 'الكل' },
+                ] as Array<{ id: FilterMode; label: string }>
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => {
+                    setFilter(chip.id);
+                    setCardIndex(0);
+                    setLastFeedback(null);
+                  }}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    filter === chip.id
+                      ? 'border-wird-emerald bg-wird-emerald text-white'
+                      : 'border-wird-border bg-wird-surface text-wird-muted hover:border-wird-emerald/50'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setShowTypeFiltersMobile((v) => !v)}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium sm:hidden ${
+                  showTypeFiltersMobile || !['due', 'weak', 'all'].includes(filter)
+                    ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                    : 'border-wird-border text-wird-muted'
+                }`}
+              >
+                أنماط البطاقات ▾
+              </button>
+            </div>
+          </div>
+
+          {/* Quick 1-Tap Surah Pills (horizontal scroll on mobile — zero wrapping clutter!) */}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSurah('all');
+                setCardIndex(0);
+              }}
+              className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                selectedSurah === 'all'
+                  ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                  : 'border-wird-border bg-wird-bg text-wird-muted hover:text-wird-text'
+              }`}
+            >
+              الكل ({toArabicDigits(flashcards.length)})
+            </button>
+            {surahBuckets.slice(0, 18).map((b) => (
+              <button
+                key={b.surahNumber}
+                type="button"
+                onClick={() => {
+                  setSelectedSurah(b.surahNumber);
+                  setCardIndex(0);
+                  setLastFeedback(null);
+                }}
+                className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                  selectedSurah === b.surahNumber
+                    ? 'border-wird-emerald bg-wird-emerald text-white'
+                    : 'border-wird-border bg-wird-bg text-wird-muted hover:border-wird-emerald/50 hover:text-wird-text'
+                }`}
+              >
+                {b.nameArabic} ({toArabicDigits(b.total)})
+              </button>
+            ))}
+          </div>
+
+          {/* Card-type filter chips (always shown on desktop, expandable on mobile to keep phone screen uncluttered) */}
+          <div className={`${showTypeFiltersMobile ? 'flex' : 'hidden'} flex-wrap gap-1.5 pt-1 sm:flex`}>
+            {filterChips.slice(3).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => {
+                  setFilter(chip.id);
+                  setCardIndex(0);
+                  setLastFeedback(null);
+                }}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  filter === chip.id
+                    ? 'border-wird-emerald bg-wird-emerald text-white'
+                    : 'border-wird-border bg-wird-surface text-wird-muted hover:border-wird-emerald/50 hover:text-wird-text'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Transparent SRS Feedback Toast */}
       {lastFeedback && viewMode === 'practice' && (

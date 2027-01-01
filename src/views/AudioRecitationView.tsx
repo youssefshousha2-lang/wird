@@ -160,17 +160,17 @@ export const AudioRecitationView: React.FC = () => {
   if (!quranMeta || !quranUthmani || !surahMeta) return null;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-2xl font-bold text-wird-text">التلاوة والتسميع التفاعلي</h1>
-          <p className="mt-0.5 text-xs text-wird-muted">
+          <h1 className="text-xl font-bold text-wird-text sm:text-2xl">التلاوة والتسميع</h1>
+          <p className="mt-0.5 hidden text-xs text-wird-muted sm:block">
             اختبر حفظك على صفحة مصحف فارغة تمتلئ تلقائياً مع تلاوتك، أو استمع للتلاوات الموثّقة آية بآية مع التكرار
           </p>
         </div>
 
         {/* Mode Switcher: Blank-Page Tarteel Test vs Audio Listening Studio */}
-        <div className="inline-flex rounded-xl border border-wird-border bg-wird-surface p-1 text-xs font-semibold">
+        <div className="grid w-full grid-cols-2 rounded-xl border border-wird-border bg-wird-surface p-1 text-xs font-semibold sm:inline-flex sm:w-auto">
           <button
             type="button"
             onClick={() => {
@@ -284,10 +284,30 @@ export const AudioRecitationView: React.FC = () => {
               </label>
             </div>
 
-            {/* Reciter Picker */}
+            {/* Reciter Picker: Clean Dropdown on Mobile (avoids 12 stacked cards!) + Grid on Desktop */}
             <div>
-              <p className="mb-2 text-xs font-medium text-wird-muted">اختر القارئ المعتمد (جميعهم يدعمون التشغيل آية بآية والتكرار):</p>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <label
+                htmlFor="audio-reciter-mobile-select"
+                className="mb-1.5 block text-xs font-medium text-wird-muted"
+              >
+                القارئ ({toArabicDigits(VERIFIED_RECITERS.length)} قارئاً — جميعهم آية بآية):
+              </label>
+              <select
+                id="audio-reciter-mobile-select"
+                value={settings.preferredReciterId}
+                onChange={(e) => {
+                  stopPlayback();
+                  updateSettings({ preferredReciterId: e.target.value });
+                }}
+                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm font-semibold text-wird-text sm:hidden"
+              >
+                {VERIFIED_RECITERS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.nameArabic}
+                  </option>
+                ))}
+              </select>
+              <div className="hidden gap-2 sm:grid sm:grid-cols-2 lg:grid-cols-3">
                 {VERIFIED_RECITERS.map((r) => {
                   const selected = r.id === settings.preferredReciterId;
                   return (

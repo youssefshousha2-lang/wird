@@ -1,5 +1,5 @@
 /* WIRD (وِرد) Offline PWA Service Worker — iPhone, Android, iPad & Desktop */
-const CACHE_NAME = 'wird-pwa-v10';
+const CACHE_NAME = 'wird-pwa-v11';
 const CORE_ASSETS = [
   './',
   './index.html',

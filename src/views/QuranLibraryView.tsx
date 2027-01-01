@@ -5,18 +5,25 @@ import {
   BookOpenText,
   CheckCircle2,
   Clock,
+  ChevronDown,
+  ChevronUp,
   FileText,
   Headphones,
   Layers,
+  ListFilter,
   Mic,
   NotebookPen,
+  Pause,
+  Play,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
+import { useSheikhAyahPlayer } from '../hooks/useSheikhAyahPlayer';
 import {
   getSurahMushafPages,
   loadQuranSearchIndex,
@@ -65,6 +72,8 @@ export const QuranLibraryView: React.FC = () => {
   const selectSurah = (num: number, verse?: number) => {
     setSelectedSurahNum(num);
     setHighlightVerse(verse ?? null);
+    setSelectedMushafVerse(verse ?? null);
+    setMobileIndexOpen(false);
     setLibrarySelection(num, verse);
   };
   const [sidebarTab, setSidebarTab] = useState<'surahs' | 'juzs' | 'bookmarks' | 'search'>('surahs');
@@ -90,9 +99,14 @@ export const QuranLibraryView: React.FC = () => {
   const [noteText, setNoteText] = useState('');
   const [noteCategory, setNoteCategory] = useState<ErrorCategory>('frequently_forgotten');
 
-  // Tafsir display controls (global all-verses toggle + individual verse toggle)
+  // Tafsir display controls (OFF = Full Continuous Mushaf View; ON = Ayah-by-Ayah with Tafsir Al-Muyassar!)
   const [showAllTafsir, setShowAllTafsir] = useState(false);
   const [openTafsirVerses, setOpenTafsirVerses] = useState<Set<number>>(new Set());
+  // Mobile declutter toggles (keep Mushaf immediately visible at top of phone screen!)
+  const [mobileIndexOpen, setMobileIndexOpen] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  // Active selected ayah in Full Mushaf Mode (tap ﴿١﴾ to hear Sheikh & access quick verse tools)
+  const [selectedMushafVerse, setSelectedMushafVerse] = useState<number | null>(null);
 
   const toggleVerseTafsir = (vNum: number) => {
     setOpenTafsirVerses((prev) => {
@@ -269,20 +283,31 @@ export const QuranLibraryView: React.FC = () => {
     setStatusFeedback(`تم حفظ الملاحظة في دفتر الأخطاء (الآية ${toArabicDigits(noteModalVerse)}).`);
   };
 
+  const mushafPlayer = useSheikhAyahPlayer({
+    surahNumber: selectedSurahNum,
+    startVerse: 1,
+    endVerse: surahMeta?.ayahCount ?? 7,
+    reciterId: settings.preferredReciterId,
+    playbackSpeed: settings.playbackSpeed || 1,
+    verseRepeatCount: 1,
+    repeatPassage: false,
+  });
+
   if (!quranMeta || !quranUthmani || !surahMeta || !surahText) {
     return <div className="p-8 text-center text-sm text-wird-muted">جارٍ تحميل المصحف الموثّق...</div>;
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-2xl font-bold text-wird-text">المصحف وإدارة المحفوظ</h1>
-          <p className="mt-0.5 text-xs text-wird-muted">
-            تصفّح السور الـ ١١٤ والأجزاء الـ ٣٠ بالنص العثماني الموثّق، وحدّد محفوظك وتابع تاريخ مراجعته
+          <h1 className="text-xl font-bold text-wird-text sm:text-2xl">المصحف الشريف</h1>
+          <p className="mt-0.5 hidden text-xs text-wird-muted sm:block">
+            يعرض المصحف بصورته الكاملة المتصلة، وعند تفعيل «التفسير الميسّر» يتحوّل تلقائياً إلى عرض آية بآية مع التفسير
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setShowAllTafsir((v) => !v)}
@@ -294,15 +319,49 @@ export const QuranLibraryView: React.FC = () => {
             aria-pressed={showAllTafsir}
           >
             <BookOpenText className="h-3.5 w-3.5" />
-            <span>{showAllTafsir ? 'التفسير الميسّر: ظاهر' : 'إظهار التفسير الميسّر'}</span>
+            <span>{showAllTafsir ? 'التفسير الميسّر (آية بآية)' : 'التفسير الميسّر'}</span>
           </button>
-          <TajweedControls />
+          <div className="hidden sm:block">
+            <TajweedControls />
+          </div>
         </div>
       </div>
 
+      {/* Mobile Quick Surah Bar (lets phone users pick Surah or open full Index without scrolling past a giant sidebar!) */}
+      <div className="flex items-center gap-2 lg:hidden">
+        <select
+          aria-label="اختيار السورة"
+          value={selectedSurahNum}
+          onChange={(e) => selectSurah(Number(e.target.value))}
+          className="min-w-0 flex-1 rounded-xl border border-wird-border bg-wird-surface px-3 py-2 text-sm font-bold text-wird-emerald"
+        >
+          {quranMeta.surahs.map((s) => (
+            <option key={s.number} value={s.number}>
+              {toArabicDigits(s.number)}. سورة {s.nameArabic} ({toArabicDigits(s.ayahCount)})
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => setMobileIndexOpen((v) => !v)}
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+            mobileIndexOpen
+              ? 'border-wird-emerald bg-wird-emerald text-white'
+              : 'border-wird-border bg-wird-surface text-wird-text'
+          }`}
+        >
+          <ListFilter className="h-4 w-4" />
+          <span>الفهرس</span>
+        </button>
+      </div>
+
       <div className="grid gap-5 lg:grid-cols-12">
-        {/* Navigation Panel (Surahs / Juz / Bookmarks / Search) */}
-        <aside className="wird-card flex flex-col overflow-hidden lg:col-span-4 lg:max-h-[calc(100vh-11rem)]">
+        {/* Navigation Panel (Always shown on Desktop; expandable on Mobile so Mushaf sits right at top!) */}
+        <aside
+          className={`wird-card flex-col overflow-hidden lg:col-span-4 lg:flex lg:max-h-[calc(100vh-11rem)] ${
+            mobileIndexOpen ? 'flex' : 'hidden'
+          }`}
+        >
           {/* Tabs */}
           <div className="grid grid-cols-4 border-b border-wird-border bg-wird-surfaceAlt/50 p-1.5 text-xs font-medium">
             {(
@@ -541,61 +600,40 @@ export const QuranLibraryView: React.FC = () => {
         </aside>
 
         {/* Main Surah Reader & Memorization Controls */}
-        <section className="space-y-5 lg:col-span-8">
-          {/* Surah Header + Quick Memorization Panel */}
-          <div className="wird-card p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
+        <section className="space-y-4 sm:space-y-5 lg:col-span-8">
+          {/* Compact Surah Header + Collapsible Tools on Mobile */}
+          <div className="wird-card p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-xl font-bold text-wird-emerald sm:text-2xl">
+                  <h2 className="text-lg font-bold text-wird-emerald sm:text-2xl">
                     سورة {surahMeta.nameArabic}
                   </h2>
-                  <span className="rounded-full bg-wird-surfaceAlt px-2.5 py-0.5 text-xs text-wird-muted">
-                    {surahMeta.revelationType === 'Meccan' ? 'مكية' : 'مدنية'}
-                  </span>
-                  <span className="rounded-full bg-wird-surfaceAlt px-2.5 py-0.5 text-xs text-wird-muted">
+                  <span className="rounded-full bg-wird-surfaceAlt px-2 py-0.5 text-[11px] text-wird-muted">
                     {toArabicDigits(surahMeta.ayahCount)} آية
                   </span>
-                  <span className="rounded-full bg-wird-goldSoft px-2.5 py-0.5 text-xs text-wird-gold">
+                  <span className="rounded-full bg-wird-goldSoft px-2 py-0.5 text-[11px] text-wird-gold">
                     الجزء {surahMeta.juzNumbers.map(toArabicDigits).join('، ')}
                   </span>
                 </div>
                 {surahMastery && (
-                  <p className="mt-1.5 text-xs text-wird-muted">
+                  <p className="mt-1 hidden text-xs text-wird-muted sm:block">
                     حالة الإتقان:{' '}
                     <strong className="text-wird-text">{surahMastery.statusLabelArabic}</strong> • محفوظ{' '}
-                    {toArabicDigits(surahMastery.memorizedVerseCount)} من {toArabicDigits(surahMeta.ayahCount)} آية •
-                    آيات مثبّتة بالتكرار المتباعد: {toArabicDigits(surahMastery.uniqueVersesReviewedSuccessfully)}
+                    {toArabicDigits(surahMastery.memorizedVerseCount)} من {toArabicDigits(surahMeta.ayahCount)} آية
                   </p>
                 )}
               </div>
 
-              {/* Jump to Verse + Audio Studio */}
-              <div className="flex flex-wrap items-center gap-2">
-                <form onSubmit={handleJumpToVerse} className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={1}
-                    max={surahMeta.ayahCount}
-                    value={verseJumpInput}
-                    onChange={(e) => setVerseJumpInput(e.target.value)}
-                    placeholder="آية رقم..."
-                    className="w-24 rounded-xl border border-wird-border bg-wird-bg px-2.5 py-1.5 text-xs text-wird-text focus:border-wird-emerald focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-xl border border-wird-border bg-wird-surface px-2.5 py-1.5 text-xs font-medium text-wird-text hover:border-wird-emerald"
-                  >
-                    انتقال
-                  </button>
-                </form>
+              {/* Compact Core Actions */}
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => openInAudio(surahMeta.number, 1, Math.min(surahMeta.ayahCount, 12), 'recite_test')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-wird-emerald px-3 py-1.5 text-xs font-semibold text-white hover:bg-wird-emeraldHover"
                 >
                   <Mic className="h-3.5 w-3.5" />
-                  <span>اختبر نفسك بالتلاوة</span>
+                  <span>تسميع</span>
                 </button>
                 <button
                   type="button"
@@ -605,10 +643,52 @@ export const QuranLibraryView: React.FC = () => {
                   <Headphones className="h-3.5 w-3.5" />
                   <span>استماع</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileToolsOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                    mobileToolsOpen
+                      ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                      : 'border-wird-border text-wird-muted hover:text-wird-text'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>إدارة الحفظ والصفحات</span>
+                  {mobileToolsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
               </div>
             </div>
 
-            <div className="gold-hairline my-4" />
+            {statusFeedback && !mobileToolsOpen && (
+              <p className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-wird-emerald">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{statusFeedback}</span>
+              </p>
+            )}
+
+            {/* Collapsible Pages, Jump-to-Verse & Memorization Panel (cleanly hidden until tapped, keeping Mushaf calm!) */}
+            {mobileToolsOpen && (
+              <div className="mt-4 space-y-4 border-t border-wird-border pt-4">
+                <form onSubmit={handleJumpToVerse} className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={surahMeta.ayahCount}
+                    value={verseJumpInput}
+                    onChange={(e) => setVerseJumpInput(e.target.value)}
+                    placeholder="انتقال لآية رقم..."
+                    className="w-36 rounded-xl border border-wird-border bg-wird-bg px-3 py-1.5 text-xs text-wird-text focus:border-wird-emerald focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-xl border border-wird-border bg-wird-surface px-3 py-1.5 text-xs font-medium text-wird-text hover:border-wird-emerald"
+                  >
+                    انتقال
+                  </button>
+                  <div className="sm:hidden">
+                    <TajweedControls />
+                  </div>
+                </form>
 
             {/* Mushaf Pages Quick-Action Strip (1-Click Save Page + Create Page Flashcards / Recite Test) */}
             {surahPages.length > 0 && (
@@ -809,154 +889,300 @@ export const QuranLibraryView: React.FC = () => {
                   </div>
                   <p className="text-[11px] text-wird-muted">
                     البطاقات المولّدة لهذه السورة: {toArabicDigits(surahCards.length)} • مجموع المراجعات:{' '}
-                    {toArabicDigits(surahCards.reduce((s, c) => s + c.reviewCount, 0))} • ملاحظة: لا تُعدّ السورة
-                    «مستقرة» بمجرد نجاح بطاقة واحدة، بل بتكرار الاسترجاع الناجح عبر آياتها.
+                    {toArabicDigits(surahCards.reduce((s, c) => s + c.reviewCount, 0))}
                   </p>
                 </div>
               )}
             </div>
+              </div>
+            )}
           </div>
 
-          {/* Verbatim Uthmani Mushaf Verses Display */}
-          <div className="wird-card p-5 sm:p-7">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-wird-surfaceAlt/50 px-3.5 py-2 text-[11px] text-wird-muted">
+          {/* Verbatim Uthmani Mushaf Display:
+              - Default (showAllTafsir === false): Authentic Continuous Full-Mushaf Page Flow!
+              - Tafsir Mode (showAllTafsir === true): Clean Ayah-by-Ayah Cards with Tafsir Al-Muyassar underneath each Ayah! */}
+          <div className="wird-card p-4 sm:p-7">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-wird-surfaceAlt/50 px-3 py-2 text-[11px] text-wird-muted">
               <span className="inline-flex items-center gap-1.5">
-                <Volume2 className="h-3.5 w-3.5 text-wird-emerald" />
-                <span>اضغط على <strong className="text-wird-text">أي كلمة</strong> داخل الآية لسماع نطقها منفردةً فقط</span>
+                <Volume2 className="h-3.5 w-3.5 shrink-0 text-wird-emerald" />
+                <span>
+                  {showAllTafsir
+                    ? 'وضع التفسير الميسّر (آية بآية) — اضغط أي كلمة لنطقها'
+                    : 'وضع المصحف الكامل — اضغط الكلمة لنطقها، ورقم الآية ﴿١﴾ لسماعها أو تفسيرها'}
+                </span>
               </span>
-              <span>التفسير المتاح: التفسير الميسّر</span>
+              <button
+                type="button"
+                onClick={() => setShowAllTafsir((v) => !v)}
+                className="font-semibold text-wird-gold hover:underline"
+              >
+                {showAllTafsir ? 'العودة لعرض المصحف الكامل' : 'عرض التفسير الميسّر (آية بآية)'}
+              </button>
             </div>
 
-            {/* Official Bismillah from Tanzil (shown for every surah that carries it, i.e., all except Al-Fatihah 1 & At-Tawbah 9) */}
+            {/* Official Bismillah from Tanzil */}
             {surahText.bismillah && (
-              <div className="mb-6 rounded-xl bg-wird-surfaceAlt/50 py-4 text-center">
+              <div className="mb-5 rounded-xl bg-wird-surfaceAlt/45 py-3.5 text-center">
                 <p className="quran-text text-2xl text-wird-emerald sm:text-3xl">{surahText.bismillah}</p>
               </div>
             )}
 
-            <div className="space-y-4">
-              {surahText.verses.map((verse) => {
-                const isBookmarked = bookmarkSet.has(`${surahMeta.number}:${verse.number}`);
-                const isHighlighted = highlightVerse === verse.number;
-                const isMemorizedVerse = surahPassages.some(
-                  (p) =>
-                    p.memorizationStatus !== 'not_memorized' &&
-                    verse.number >= p.startVerse &&
-                    verse.number <= p.endVerse
-                );
-
-                return (
-                  <article
-                    key={verse.number}
-                    id={`ayah-${surahMeta.number}-${verse.number}`}
-                    className={`rounded-2xl border p-4 transition sm:p-5 ${
-                      isHighlighted
-                        ? 'border-wird-gold bg-wird-goldSoft/40 ring-1 ring-wird-gold/40'
-                        : isMemorizedVerse
-                        ? 'border-wird-emerald/25 bg-wird-surface'
-                        : 'border-wird-border/70 bg-wird-surface'
-                    }`}
-                  >
-                    {/* Top Verse Metadata & Actions */}
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-wird-muted">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-wird-emeraldSoft px-1.5 font-semibold text-wird-emerald">
-                          {toArabicDigits(verse.number)}
-                        </span>
-                        <span>صفحة {toArabicDigits(verse.page)}</span>
-                        <span>• الجزء {toArabicDigits(verse.juz)}</span>
-                        {verse.sajdah && (
-                          <span className="rounded-full bg-wird-goldSoft px-2 py-0.5 font-medium text-wird-gold">
-                            سجدة تلاوة
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <VerseAudioMiniPlayer
-                          surahNumber={surahMeta.number}
-                          startVerse={verse.number}
-                          compact
-                        />
+            {!showAllTafsir ? (
+              /* ── FULL CONTINUOUS MUSHAF MODE (grouped cleanly by Madani Mushaf pages!) ── */
+              <div className="space-y-6">
+                {/* Floating Quick Action Strip when user taps any Ayah number in Full Mushaf Mode */}
+                {selectedMushafVerse !== null && (
+                  <div className="space-y-2.5 rounded-2xl border border-wird-emerald/30 bg-wird-emeraldSoft/45 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-wird-emerald">
+                        سورة {surahMeta.nameArabic} — الآية {toArabicDigits(selectedMushafVerse)}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => toggleVerseTafsir(verse.number)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                            showAllTafsir || openTafsirVerses.has(verse.number)
-                              ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
-                              : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
-                          }`}
-                          title="عرض التفسير الميسّر لهذه الآية"
+                          onClick={() => mushafPlayer.toggleSingleAyah(selectedMushafVerse)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-wird-emerald px-2.5 py-1 text-[11px] font-semibold text-white"
                         >
-                          <BookOpenText className="h-3.5 w-3.5" />
-                          <span>تفسير</span>
+                          {mushafPlayer.isPlaying && mushafPlayer.activeVerse === selectedMushafVerse ? (
+                            <>
+                              <Pause className="h-3 w-3" />
+                              <span>إيقاف</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3 w-3" />
+                              <span>سماع الشيخ</span>
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"
-                          onClick={() => toggleBookmark(surahMeta.number, verse.number)}
-                          className={`rounded-lg border p-1.5 transition ${
-                            isBookmarked
+                          onClick={() => toggleVerseTafsir(selectedMushafVerse)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            openTafsirVerses.has(selectedMushafVerse)
                               ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
-                              : 'border-wird-border text-wird-muted hover:text-wird-text'
+                              : 'border-wird-border bg-wird-surface text-wird-text'
                           }`}
-                          title={isBookmarked ? 'إزالة العلامة المرجعية' : 'حفظ علامة مرجعية'}
+                        >
+                          <BookOpenText className="h-3 w-3" />
+                          <span>تفسير الآية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleBookmark(surahMeta.number, selectedMushafVerse)}
+                          className={`rounded-lg border p-1.5 ${
+                            bookmarkSet.has(`${surahMeta.number}:${selectedMushafVerse}`)
+                              ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                              : 'border-wird-border bg-wird-surface text-wird-muted'
+                          }`}
                           aria-label="علامة مرجعية"
                         >
-                          <BookmarkIcon className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+                          <BookmarkIcon className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => {
-                            setNoteModalVerse(verse.number);
+                            setNoteModalVerse(selectedMushafVerse);
                             setNoteText('');
                           }}
-                          className="rounded-lg border border-wird-border p-1.5 text-wird-muted transition hover:border-wird-amber hover:text-wird-amber"
-                          title="إضافة لدفتر الأخطاء والملاحظات"
-                          aria-label="إضافة ملاحظة"
+                          className="rounded-lg border border-wird-border bg-wird-surface p-1.5 text-wird-muted hover:text-wird-amber"
+                          aria-label="ملاحظة خطأ"
                         >
                           <NotebookPen className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await createCustomFlashcard({
-                              surahNumber: surahMeta.number,
-                              verseNumber: verse.number,
-                              cardType: 'verse_beginning',
-                            });
-                            setStatusFeedback(
-                              `تمت إضافة بطاقة استرجاع للآية ${toArabicDigits(verse.number)} من سورة ${surahMeta.nameArabic}.`
-                            );
-                          }}
-                          className="rounded-lg border border-wird-border p-1.5 text-wird-muted transition hover:border-wird-emerald hover:text-wird-emerald"
-                          title="إضافة كبطاقة استرجاع"
-                          aria-label="إضافة كبطاقة استرجاع"
+                          onClick={() => setSelectedMushafVerse(null)}
+                          className="rounded-lg p-1 text-wird-muted hover:text-wird-text"
+                          aria-label="إغلاق"
                         >
-                          <Layers className="h-3.5 w-3.5" />
+                          <X className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
-
-                    {/* Verbatim Tanzil Uthmani / Verified Tajweed Verse Text (click any word to hear pronunciation) */}
-                    <p className={`quran-text ${fontSizeClass} text-wird-text`}>
-                      <QuranVerseText
+                    {openTafsirVerses.has(selectedMushafVerse) && (
+                      <VerseTafsirBox
                         surahNumber={surahMeta.number}
-                        verseNumber={verse.number}
-                        plainText={verse.text}
+                        startVerse={selectedMushafVerse}
+                        compact
                       />
-                    </p>
+                    )}
+                  </div>
+                )}
 
-                    {(showAllTafsir || openTafsirVerses.has(verse.number)) && (
+                {surahPages.map((pg) => {
+                  const pageVerses = surahText.verses.filter(
+                    (v) => v.number >= pg.startVerse && v.number <= pg.endVerse
+                  );
+                  return (
+                    <div
+                      key={pg.page}
+                      className="rounded-2xl border border-wird-border/80 bg-wird-bg/85 p-4 sm:p-7"
+                    >
+                      <div className={`quran-text ${fontSizeClass} text-justify leading-[2.55] text-wird-text`}>
+                        {pageVerses.map((verse) => {
+                          const isPlayingThis =
+                            mushafPlayer.isPlaying && mushafPlayer.activeVerse === verse.number;
+                          const isSelectedOrHl =
+                            selectedMushafVerse === verse.number || highlightVerse === verse.number;
+                          return (
+                            <span
+                              key={verse.number}
+                              id={`ayah-${surahMeta.number}-${verse.number}`}
+                              className={`inline transition ${
+                                isPlayingThis
+                                  ? 'ayah-inline-playing'
+                                  : isSelectedOrHl
+                                  ? 'rounded bg-wird-goldSoft/65 px-0.5'
+                                  : ''
+                              }`}
+                            >
+                              <QuranVerseText
+                                surahNumber={surahMeta.number}
+                                verseNumber={verse.number}
+                                plainText={verse.text}
+                                isAyahPlaying={isPlayingThis}
+                                onAyahNumberClick={(vNum) => {
+                                  setSelectedMushafVerse(vNum);
+                                  mushafPlayer.toggleSingleAyah(vNum);
+                                }}
+                              />{' '}
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {/* Authentic Mushaf Page Footer */}
+                      <div className="mt-4 flex items-center justify-between border-t border-wird-border/60 pt-2.5 text-[11px] text-wird-muted">
+                        <span>الجزء {toArabicDigits(pageVerses[0]?.juz ?? 1)}</span>
+                        <span className="rounded-full bg-wird-surfaceAlt px-3 py-0.5 font-bold text-wird-emerald">
+                          صفحة {toArabicDigits(pg.page)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openInAudio(surahMeta.number, pg.startVerse, pg.endVerse, 'recite_test')}
+                          className="font-semibold text-wird-emerald hover:underline"
+                        >
+                          سمّع الصفحة
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* ── AYAH-BY-AYAH TAFSIR AL-MUYASSAR MODE ── */
+              <div className="space-y-4">
+                {surahText.verses.map((verse) => {
+                  const isBookmarked = bookmarkSet.has(`${surahMeta.number}:${verse.number}`);
+                  const isHighlighted = highlightVerse === verse.number;
+                  const isMemorizedVerse = surahPassages.some(
+                    (p) =>
+                      p.memorizationStatus !== 'not_memorized' &&
+                      verse.number >= p.startVerse &&
+                      verse.number <= p.endVerse
+                  );
+
+                  return (
+                    <article
+                      key={verse.number}
+                      id={`ayah-${surahMeta.number}-${verse.number}`}
+                      className={`rounded-2xl border p-4 transition sm:p-5 ${
+                        isHighlighted
+                          ? 'border-wird-gold bg-wird-goldSoft/40 ring-1 ring-wird-gold/40'
+                          : isMemorizedVerse
+                          ? 'border-wird-emerald/25 bg-wird-surface'
+                          : 'border-wird-border/70 bg-wird-surface'
+                      }`}
+                    >
+                      {/* Top Verse Metadata & Actions */}
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-wird-muted">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-wird-emeraldSoft px-1.5 font-semibold text-wird-emerald">
+                            {toArabicDigits(verse.number)}
+                          </span>
+                          <span>صفحة {toArabicDigits(verse.page)}</span>
+                          <span>• الجزء {toArabicDigits(verse.juz)}</span>
+                          {verse.sajdah && (
+                            <span className="rounded-full bg-wird-goldSoft px-2 py-0.5 font-medium text-wird-gold">
+                              سجدة تلاوة
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <VerseAudioMiniPlayer
+                            surahNumber={surahMeta.number}
+                            startVerse={verse.number}
+                            compact
+                          />
+                          <button
+                            type="button"
+                            onClick={() => toggleBookmark(surahMeta.number, verse.number)}
+                            className={`rounded-lg border p-1.5 transition ${
+                              isBookmarked
+                                ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                                : 'border-wird-border text-wird-muted hover:text-wird-text'
+                            }`}
+                            title={isBookmarked ? 'إزالة العلامة المرجعية' : 'حفظ علامة مرجعية'}
+                            aria-label="علامة مرجعية"
+                          >
+                            <BookmarkIcon className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNoteModalVerse(verse.number);
+                              setNoteText('');
+                            }}
+                            className="rounded-lg border border-wird-border p-1.5 text-wird-muted transition hover:border-wird-amber hover:text-wird-amber"
+                            title="إضافة لدفتر الأخطاء والملاحظات"
+                            aria-label="إضافة ملاحظة"
+                          >
+                            <NotebookPen className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await createCustomFlashcard({
+                                surahNumber: surahMeta.number,
+                                verseNumber: verse.number,
+                                cardType: 'verse_beginning',
+                              });
+                              setStatusFeedback(
+                                `تمت إضافة بطاقة استرجاع للآية ${toArabicDigits(verse.number)} من سورة ${surahMeta.nameArabic}.`
+                              );
+                            }}
+                            className="rounded-lg border border-wird-border p-1.5 text-wird-muted transition hover:border-wird-emerald hover:text-wird-emerald"
+                            title="إضافة كبطاقة استرجاع"
+                            aria-label="إضافة كبطاقة استرجاع"
+                          >
+                            <Layers className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Verbatim Tanzil Uthmani / Verified Tajweed Verse Text */}
+                      <p className={`quran-text ${fontSizeClass} text-wird-text`}>
+                        <QuranVerseText
+                          surahNumber={surahMeta.number}
+                          verseNumber={verse.number}
+                          plainText={verse.text}
+                          isAyahPlaying={mushafPlayer.isPlaying && mushafPlayer.activeVerse === verse.number}
+                          onAyahNumberClick={(vNum) => mushafPlayer.toggleSingleAyah(vNum)}
+                        />
+                      </p>
+
                       <VerseTafsirBox
                         surahNumber={surahMeta.number}
                         startVerse={verse.number}
                         compact
                       />
-                    )}
-                  </article>
-                );
-              })}
-            </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <QuranAttributionBadge />

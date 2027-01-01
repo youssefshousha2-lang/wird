@@ -20,7 +20,8 @@ export interface BrowserSpeechRecognitionEvent {
     length: number;
     [index: number]: {
       isFinal: boolean;
-      [altIndex: number]: { transcript: string };
+      length?: number;
+      [altIndex: number]: { transcript: string; confidence?: number };
     };
   };
 }
@@ -29,6 +30,7 @@ export interface BrowserSpeechRecognition {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives?: number;
   onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -207,6 +209,11 @@ export class PersistentSpeechController {
       rec.lang = this.lang;
       rec.continuous = true;
       rec.interimResults = true;
+      try {
+        rec.maxAlternatives = 5;
+      } catch {
+        // ignore browsers that disallow setting maxAlternatives
+      }
 
       const touchAlive = () => {
         if (!this.active || myToken !== this.sessionToken) return;

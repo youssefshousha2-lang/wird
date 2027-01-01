@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BookOpenText,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   Headphones,
@@ -37,10 +39,8 @@ import {
   toArabicDigits,
 } from '../services/quranService';
 import {
-  advanceRecitationCursor,
-  computeNewSpokenTokens,
   normalizeRecitationWord,
-  tokenizeArabicTranscript,
+  pickBestAlternativeTranscript,
 } from '../services/recitationMatcher';
 import {
   detectTimingTajweedSlip,
@@ -172,6 +172,9 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
   const [showAudioHelper, setShowAudioHelper] = useState(false);
   const [showTafsirHelper, setShowTafsirHelper] = useState(false);
   const [showTajweedInspector, setShowTajweedInspector] = useState(false);
+  const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
+  const [mobileExtraToolsOpen, setMobileExtraToolsOpen] = useState(false);
+  const [highSensitivity, setHighSensitivity] = useState(true);
   const [activeWordKey, setActiveWordKey] = useState<string | null>(null);
   const [sheikhRepeatCount, setSheikhRepeatCount] = useState<number>(1);
   const [sheikhRepeatPassage, setSheikhRepeatPassage] = useState<boolean>(false);
@@ -343,24 +346,37 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
 
       for (let i = startIdx; i < event.results.length; i++) {
         const resultObj = event.results[i];
-        const transcript = (resultObj?.[0]?.transcript ?? '').trim();
-        if (!transcript) continue;
-        latestDisplay = transcript;
+        const altCount = Math.max(1, resultObj?.length ?? 1);
+        const alternatives: string[] = [];
+        for (let a = 0; a < altCount; a++) {
+          const t = (resultObj?.[a]?.transcript ?? '').trim();
+          if (t && !alternatives.includes(t)) alternatives.push(t);
+        }
+        if (alternatives.length === 0) continue;
 
-        const currentSlotTokens = tokenizeArabicTranscript(transcript);
         const prevSlotTokens = slotTokensRef.current.get(i) ?? [];
-        const deltaTokens = computeNewSpokenTokens(prevSlotTokens, currentSlotTokens);
-        slotTokensRef.current.set(i, currentSlotTokens);
-
-        if (deltaTokens.length === 0) continue;
-
         const prevCursor = cursorRef.current;
-        const step = advanceRecitationCursor(expectedNormsRef.current, prevCursor, deltaTokens, {
-          localLookahead: 3,
-          ayahJumpLookahead: 24,
-          verseNumbers: expectedVerseNumsRef.current,
-          isInterim: !resultObj.isFinal,
-        });
+
+        // Evaluate all top ASR alternatives (maxAlternatives = 5) with high phonetic sensitivity on hard words!
+        const picked = pickBestAlternativeTranscript(
+          alternatives,
+          prevSlotTokens,
+          expectedNormsRef.current,
+          prevCursor,
+          {
+            localLookahead: 3,
+            ayahJumpLookahead: 24,
+            verseNumbers: expectedVerseNumsRef.current,
+            isInterim: !resultObj.isFinal,
+            highSensitivity,
+          }
+        );
+
+        latestDisplay = picked.transcript;
+        slotTokensRef.current.set(i, picked.currentSlotTokens);
+
+        if (picked.deltaTokens.length === 0) continue;
+        const step = picked.step;
 
         const nowMs = Date.now();
 
@@ -436,7 +452,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
         setHeardText(latestDisplay);
       }
     },
-    [recordTajweedMistake, stopListening]
+    [highSensitivity, recordTajweedMistake, stopListening]
   );
 
   // Keep latest result handler ref so persistent controller never needs re-creation mid-recitation
@@ -708,115 +724,137 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Selector Bar */}
+      {/* Selector Bar (sleek 1-line summary on Mobile so Blank Page + Mic sit right at the top!) */}
       {!lockSelection && (
-        <section className="wird-card space-y-3.5 p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold text-wird-text">
-                <Sparkles className="h-4 w-4 text-wird-gold" />
-                <span>اختبر نفسك بالتلاوة — الصفحة الفارغة</span>
-              </h2>
-              <p className="mt-0.5 text-xs leading-relaxed text-wird-muted">
-                اتلُ بصوتك بسلاسة؛ لو تخطّيت كلمة أو انتقلت للآية التالية يُكمل معك تلقائياً ويُعلّم ما نسيته{' '}
-                <strong className="text-[#c81e1e] dark:text-[#f87171]">بالأحمر</strong> لتجميع كل غلطاتك في النهاية.
+        <section className="wird-card space-y-3 p-3.5 sm:space-y-3.5 sm:p-5">
+          {/* Mobile 1-Line Compact Header */}
+          <div className="flex items-center justify-between gap-2 sm:hidden">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-wird-emerald">
+                سورة {surahMeta.nameArabic} ({toArabicDigits(startVerse)}–{toArabicDigits(endVerse)})
+              </p>
+              <p className="text-[11px] text-wird-muted">
+                {highSensitivity ? 'حساسية عالية للكلمات الصعبة ✓' : 'حساسية متوازنة'}
               </p>
             </div>
-            <TajweedControls />
+            <button
+              type="button"
+              onClick={() => setMobileSelectorOpen((v) => !v)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-wird-border bg-wird-surfaceAlt/70 px-3 py-1.5 text-xs font-semibold text-wird-text"
+            >
+              <span>تغيير السورة</span>
+              {mobileSelectorOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <label className="col-span-2 text-xs">
-              <span className="mb-1 block font-medium text-wird-muted">السورة</span>
-              <select
-                value={surahNum}
-                onChange={(e) => {
-                  const nextS = Number(e.target.value);
-                  const pages = getSurahMushafPages(quranUthmani, nextS);
-                  const firstPage = pages[0];
-                  applySelection(
-                    nextS,
-                    firstPage?.startVerse ?? 1,
-                    firstPage?.endVerse ?? (quranMeta.surahs[nextS - 1]?.ayahCount ?? 1)
-                  );
-                }}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
-              >
-                {quranMeta.surahs.map((s) => (
-                  <option key={s.number} value={s.number}>
-                    {toArabicDigits(s.number)}. سورة {s.nameArabic} ({toArabicDigits(s.ayahCount)} آية)
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="text-xs">
-              <span className="mb-1 block font-medium text-wird-muted">من الآية</span>
-              <input
-                type="number"
-                min={1}
-                max={surahMeta.ayahCount}
-                value={startVerse}
-                onChange={(e) => {
-                  const v = Math.max(1, Math.min(surahMeta.ayahCount, Number(e.target.value) || 1));
-                  applySelection(surahNum, v, Math.max(v, endVerse));
-                }}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
-              />
-            </label>
-
-            <label className="text-xs">
-              <span className="mb-1 block font-medium text-wird-muted">إلى الآية</span>
-              <input
-                type="number"
-                min={startVerse}
-                max={surahMeta.ayahCount}
-                value={endVerse}
-                onChange={(e) => {
-                  const v = Math.max(
-                    startVerse,
-                    Math.min(surahMeta.ayahCount, Number(e.target.value) || startVerse)
-                  );
-                  applySelection(surahNum, startVerse, v);
-                }}
-                className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
-              />
-            </label>
-          </div>
-
-          {surahPages.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-medium text-wird-muted">الصفحة:</span>
-              {surahPages.map((pg) => {
-                const isSelected = startVerse === pg.startVerse && endVerse === pg.endVerse;
-                return (
-                  <button
-                    key={pg.page}
-                    type="button"
-                    onClick={() => applySelection(surahNum, pg.startVerse, pg.endVerse)}
-                    className={`rounded-full border px-3 py-1.5 font-medium transition ${
-                      isSelected
-                        ? 'border-wird-emerald bg-wird-emerald text-white'
-                        : 'border-wird-border bg-wird-surface text-wird-text hover:border-wird-emerald/50'
-                    }`}
-                  >
-                    صفحة {toArabicDigits(pg.page)} ({toArabicDigits(pg.startVerse)}–{toArabicDigits(pg.endVerse)})
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => applySelection(surahNum, 1, surahMeta.ayahCount)}
-                className={`rounded-full border px-3 py-1.5 font-medium transition ${
-                  startVerse === 1 && endVerse === surahMeta.ayahCount
-                    ? 'border-wird-emerald bg-wird-emerald text-white'
-                    : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
-                }`}
-              >
-                السورة كاملة
-              </button>
+          <div className={`${mobileSelectorOpen ? 'block' : 'hidden'} space-y-3.5 sm:block`}>
+            <div className="hidden flex-wrap items-center justify-between gap-2 sm:flex">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-wird-text">
+                  <Sparkles className="h-4 w-4 text-wird-gold" />
+                  <span>اختبر نفسك بالتلاوة — الصفحة الفارغة</span>
+                </h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-wird-muted">
+                  اتلُ بصوتك بسلاسة؛ لو تخطّيت كلمة أو انتقلت للآية التالية يُكمل معك تلقائياً ويُعلّم ما نسيته{' '}
+                  <strong className="text-[#c81e1e] dark:text-[#f87171]">بالأحمر</strong> لتجميع كل غلطاتك في النهاية.
+                </p>
+              </div>
+              <TajweedControls />
             </div>
-          )}
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <label className="col-span-2 text-xs">
+                <span className="mb-1 block font-medium text-wird-muted">السورة</span>
+                <select
+                  value={surahNum}
+                  onChange={(e) => {
+                    const nextS = Number(e.target.value);
+                    const pages = getSurahMushafPages(quranUthmani, nextS);
+                    const firstPage = pages[0];
+                    applySelection(
+                      nextS,
+                      firstPage?.startVerse ?? 1,
+                      firstPage?.endVerse ?? (quranMeta.surahs[nextS - 1]?.ayahCount ?? 1)
+                    );
+                  }}
+                  className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
+                >
+                  {quranMeta.surahs.map((s) => (
+                    <option key={s.number} value={s.number}>
+                      {toArabicDigits(s.number)}. سورة {s.nameArabic} ({toArabicDigits(s.ayahCount)} آية)
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="text-xs">
+                <span className="mb-1 block font-medium text-wird-muted">من الآية</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={surahMeta.ayahCount}
+                  value={startVerse}
+                  onChange={(e) => {
+                    const v = Math.max(1, Math.min(surahMeta.ayahCount, Number(e.target.value) || 1));
+                    applySelection(surahNum, v, Math.max(v, endVerse));
+                  }}
+                  className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
+                />
+              </label>
+
+              <label className="text-xs">
+                <span className="mb-1 block font-medium text-wird-muted">إلى الآية</span>
+                <input
+                  type="number"
+                  min={startVerse}
+                  max={surahMeta.ayahCount}
+                  value={endVerse}
+                  onChange={(e) => {
+                    const v = Math.max(
+                      startVerse,
+                      Math.min(surahMeta.ayahCount, Number(e.target.value) || startVerse)
+                    );
+                    applySelection(surahNum, startVerse, v);
+                  }}
+                  className="w-full rounded-xl border border-wird-border bg-wird-bg px-3 py-2.5 text-sm text-wird-text"
+                />
+              </label>
+            </div>
+
+            {surahPages.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-medium text-wird-muted">الصفحة:</span>
+                {surahPages.slice(0, 6).map((pg) => {
+                  const isSelected = startVerse === pg.startVerse && endVerse === pg.endVerse;
+                  return (
+                    <button
+                      key={pg.page}
+                      type="button"
+                      onClick={() => applySelection(surahNum, pg.startVerse, pg.endVerse)}
+                      className={`rounded-full border px-3 py-1.5 font-medium transition ${
+                        isSelected
+                          ? 'border-wird-emerald bg-wird-emerald text-white'
+                          : 'border-wird-border bg-wird-surface text-wird-text hover:border-wird-emerald/50'
+                      }`}
+                    >
+                      صفحة {toArabicDigits(pg.page)} ({toArabicDigits(pg.startVerse)}–{toArabicDigits(pg.endVerse)})
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => applySelection(surahNum, 1, surahMeta.ayahCount)}
+                  className={`rounded-full border px-3 py-1.5 font-medium transition ${
+                    startVerse === 1 && endVerse === surahMeta.ayahCount
+                      ? 'border-wird-emerald bg-wird-emerald text-white'
+                      : 'border-wird-border bg-wird-surface text-wird-muted hover:text-wird-text'
+                  }`}
+                >
+                  السورة كاملة
+                </button>
+              </div>
+            )}
+          </div>
         </section>
       )}
 
@@ -870,7 +908,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
           </div>
         </div>
 
-        {/* Secondary Utility Row */}
+        {/* Secondary Utility Row (simplified on mobile: Sheikh Play + Expandable Extra Tools!) */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -885,7 +923,7 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
             {sheikhPlayer.isPlaying ? (
               <>
                 <Pause className="h-3.5 w-3.5" />
-                <span>إيقاف الشيخ (آية {toArabicDigits(sheikhPlayer.activeVerse)})</span>
+                <span>إيقاف الشيخ ({toArabicDigits(sheikhPlayer.activeVerse)})</span>
               </>
             ) : (
               <>
@@ -894,60 +932,89 @@ export const TarteelRecitationPanel: React.FC<TarteelRecitationPanelProps> = ({
               </>
             )}
           </button>
+
           <button
             type="button"
-            onClick={() => setShowAudioHelper((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-              showAudioHelper
+            onClick={() => setMobileExtraToolsOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium sm:hidden ${
+              mobileExtraToolsOpen
                 ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
-                : 'border-wird-border text-wird-muted hover:border-wird-emerald hover:text-wird-emerald'
+                : 'border-wird-border text-wird-muted'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>خيارات الشيخ</span>
+            <span>أدوات إضافية</span>
+            {mobileExtraToolsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
-          <button
-            type="button"
-            onClick={() => setShowTajweedInspector((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-              showTajweedInspector
-                ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
-                : 'border-wird-border text-wird-muted hover:border-wird-emerald hover:text-wird-emerald'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>
-              أحكام التجويد
-              {tajweedMistakes.length > 0 ? ` (${toArabicDigits(tajweedMistakes.length)})` : ''}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowTafsirHelper((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-              showTafsirHelper
-                ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
-                : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
-            }`}
-          >
-            <BookOpenText className="h-3.5 w-3.5" />
-            <span>تفسير الآية</span>
-          </button>
-          <button
-            type="button"
-            onClick={revealAllWords}
-            className="rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-text"
-          >
-            كشف الكل
-          </button>
-          <button
-            type="button"
-            onClick={resetBlankPage}
-            className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:border-wird-emerald hover:text-wird-emerald"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>إفراغ الصفحة</span>
-          </button>
+
+          <div className={`${mobileExtraToolsOpen ? 'flex' : 'hidden'} flex-wrap items-center gap-1.5 sm:flex`}>
+            <button
+              type="button"
+              onClick={() => setShowAudioHelper((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                showAudioHelper
+                  ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                  : 'border-wird-border text-wird-muted hover:border-wird-emerald hover:text-wird-emerald'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>خيارات الشيخ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTajweedInspector((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                showTajweedInspector
+                  ? 'border-wird-emerald bg-wird-emeraldSoft text-wird-emerald'
+                  : 'border-wird-border text-wird-muted hover:border-wird-emerald hover:text-wird-emerald'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>
+                أحكام التجويد
+                {tajweedMistakes.length > 0 ? ` (${toArabicDigits(tajweedMistakes.length)})` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTafsirHelper((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                showTafsirHelper
+                  ? 'border-wird-gold bg-wird-goldSoft text-wird-gold'
+                  : 'border-wird-border text-wird-muted hover:border-wird-gold hover:text-wird-text'
+              }`}
+            >
+              <BookOpenText className="h-3.5 w-3.5" />
+              <span>تفسير الآية</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHighSensitivity((v) => !v)}
+              className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                highSensitivity
+                  ? 'border-wird-emerald/40 bg-wird-emeraldSoft/50 text-wird-emerald'
+                  : 'border-wird-border text-wird-muted'
+              }`}
+              title="تسمح بفهم الكلمات القرآنية الصعبة والتقارب الصوتي دون تعليق"
+            >
+              {highSensitivity ? 'حساسية عالية ✓' : 'حساسية عادية'}
+            </button>
+            <button
+              type="button"
+              onClick={revealAllWords}
+              className="rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:text-wird-text"
+            >
+              كشف الكل
+            </button>
+            <button
+              type="button"
+              onClick={resetBlankPage}
+              className="inline-flex items-center gap-1 rounded-xl border border-wird-border px-3 py-2 text-xs font-medium text-wird-muted hover:border-wird-emerald hover:text-wird-emerald"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>إفراغ</span>
+            </button>
+          </div>
         </div>
 
         {/* Live Progress Bar */}

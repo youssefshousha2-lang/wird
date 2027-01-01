@@ -13,32 +13,30 @@ export const QuranAttributionBadge: React.FC<{ compact?: boolean }> = ({ compact
   return (
     <>
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-wird-border bg-wird-surfaceAlt/60 px-3.5 py-2 text-xs text-wird-muted ${
-          compact ? '' : 'mt-6'
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-wird-border bg-wird-surfaceAlt/50 px-3 py-1.5 text-[11px] text-wird-muted ${
+          compact ? '' : 'mt-4 sm:mt-6'
         }`}
       >
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-wird-emerald" />
+        <div className="flex items-center gap-1.5">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-wird-emerald" />
           <span>
-            النص القرآني الموثّق:{' '}
-            <strong className="font-medium text-wird-text">
-              مشروع تنزيل (Tanzil Project) — الرسم العثماني (الإصدار ١.١)
-            </strong>
+            نص موثّق:{' '}
+            <strong className="font-medium text-wird-text">تنزيل (Tanzil v1.1)</strong>
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => setOpen(true)}
             className="font-medium text-wird-emerald hover:underline"
           >
-            بيانات التوثيق والترخيص
+            التوثيق
           </button>
           <a
             href={source.sourceUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-wird-gold hover:underline"
+            className="hidden items-center gap-1 text-wird-gold hover:underline sm:inline-flex"
           >
             <span>tanzil.net</span>
             <ExternalLink className="h-3 w-3" />

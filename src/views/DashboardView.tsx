@@ -94,18 +94,18 @@ export const DashboardView: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Calm Header Greeting + Dates */}
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+      <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-medium text-wird-gold">{dates.hijri || dates.gregorian}</p>
-          <h1 className="mt-1 text-2xl font-bold text-wird-text sm:text-3xl">
+          <h1 className="mt-0.5 text-xl font-bold text-wird-text sm:mt-1 sm:text-3xl">
             {dates.greeting}
             {user?.name ? `، ${user.name}` : ''}
           </h1>
-          <p className="mt-1 text-xs text-wird-muted">{dates.gregorian}</p>
+          <p className="mt-0.5 hidden text-xs text-wird-muted sm:block">{dates.gregorian}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           <button
             type="button"
             onClick={() => setActiveView('planner')}
@@ -158,7 +158,7 @@ export const DashboardView: React.FC = () => {
             </h2>
 
             {dailyPlan && hasMemorized && (
-              <div className="flex flex-wrap gap-2 pt-1 text-xs text-white/80">
+              <div className="hidden flex-wrap gap-2 pt-1 text-xs text-white/80 sm:flex">
                 <span className="rounded-lg bg-white/10 px-2.5 py-1">
                   إحماء: {toArabicDigits(dailyPlan.phaseDurationsMinutes.warmup)} د
                 </span>

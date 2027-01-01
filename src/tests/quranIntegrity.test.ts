@@ -193,4 +193,35 @@ describe('Verified Tanzil Quran Text Integrity', () => {
       'https://everyayah.com/data/Hudhaify_128kbps/067001.mp3'
     );
   });
+
+  it('validates Sheikh Badr Al-Turki, Ahmad Talib (6,236/6,236 each), Muhammad Ayyub & Ali Jaber', () => {
+    for (const file of ['badr-turki-timings.json', 'ahmad-talib-timings.json']) {
+      const timingsPath = path.join(rootDir, 'public', 'data', file);
+      const timings = JSON.parse(fs.readFileSync(timingsPath, 'utf8'));
+      expect(timings.surahs).toHaveLength(114);
+      let timedCount = 0;
+      for (let i = 0; i < 114; i++) {
+        expect(timings.surahs[i]).toHaveLength(meta.surahs[i].ayahCount);
+        for (const pair of timings.surahs[i] as Array<[number, number]>) {
+          expect(Array.isArray(pair)).toBe(true);
+          expect(pair[1]).toBeGreaterThan(pair[0]);
+          timedCount += 1;
+        }
+      }
+      expect(timedCount).toBe(6236);
+    }
+
+    expect(buildSurahAudioUrl('badr_turki', 78)).toBe(
+      'https://cdn.mp3quran.net/audio/badr-turki/r1/078.mp3'
+    );
+    expect(buildSurahAudioUrl('ahmad_talib', 78)).toBe(
+      'https://cdn.mp3quran.net/audio/ahmad-humaid/r1/078.mp3'
+    );
+    expect(buildVerseAudioUrl('muhammad_ayyub', 78, 1)).toBe(
+      'https://everyayah.com/data/Muhammad_Ayyoub_128kbps/078001.mp3'
+    );
+    expect(buildVerseAudioUrl('ali_jaber', 78, 1)).toBe(
+      'https://everyayah.com/data/Ali_Jaber_64kbps/078001.mp3'
+    );
+  });
 });

@@ -1,20 +1,17 @@
 /**
- * Hardened Smart Arabic Recitation Alignment Engine (Tarteel-style live recitation)
+ * High-Sensitivity Hardened Arabic Recitation Alignment Engine (Tarteel-style live recitation)
  *
- * Key Reliability Guarantees:
- *  1. Delta-only transcript extraction (`computeNewSpokenTokens`): prevents Chrome & iOS Safari
- *     cumulative/interim speech events from re-feeding already-spoken words into future verses
- *     (the #1 root cause of false jumps on repeated phrases like "كلا سيعلمون" / "الذي" / "وجعلنا").
- *  2. Uthmani <-> Modern ASR compound & orthographic tolerance:
- *     - Handles 2-to-1 splits (ASR "يا أيها" -> Uthmani "يَٰٓأَيُّهَا" / "يايها")
- *     - Handles 1-to-2 merges (ASR "مما" / "ألا" / "عما" -> Uthmani "مِن مَّا" / "أَن لَّا" / "عَن مَّا")
- *     - Collapses doubled letters & internal alif/hamza differences (e.g. "والليل" <-> "واليل", "يتساءلون" <-> "يتسالون")
- *       so recitation NEVER hangs on standard Quranic spellings!
- *  3. Guarded lookahead & cross-ayah jump detection:
- *     - Immediate word (`cursor`) advances instantly even on interim results (zero lag).
- *     - Never jumps across an ayah boundary on a single noisy interim word!
- *     - Requires a verified 2-word consecutive bigram (with distinctive words) to jump across
- *       an ayah boundary — and marks EVERY word of the skipped/confused ayah(s) cleanly in RED.
+ * Key Reliability & Sensitivity Guarantees:
+ *  1. High Sensitivity on Hard/Rare Quranic Words at `cursor`:
+ *     - Phonetic Arabic ASR normalization (`ذ/ز/ظ -> ز`, `ث/س/ص -> س`, `ض/د -> د`, `ط/ت -> ت`, `ق/ك -> ك`)
+ *     - Trailing tanween / accusative tolerance (`ثجاجا` <-> `سجاجن` / `سجاج`, `مرصادا` <-> `مرسادن`)
+ *     - Multi-alternative ASR ranking (`pickBestAlternativeTranscript` across `maxAlternatives = 5`)
+ *     - Tolerant long-word stem/distance matching for complex Quranic words (`المعصرات`, `فسيكفيكهم`, `يتساءلون`)
+ *  2. Delta-only transcript extraction (`computeNewSpokenTokens`): prevents Chrome & iOS Safari
+ *     cumulative/interim speech events from re-feeding already-spoken words into future verses.
+ *  3. Uthmani <-> Modern ASR compound tolerance (2-to-1 splits like `يا أيها -> يايها` and 1-to-2 merges like `مما -> من ما`).
+ *  4. Guarded cross-ayah jump detection: catches up cleanly when the user skips an ayah and
+ *     marks every skipped word clearly in RED without false single-word jumps.
  *
  * NOTE: Strictly an assistive memorization recall helper — NOT authoritative Tajweed certification.
  */
@@ -50,7 +47,6 @@ export function computeNewSpokenTokens(
   if (currentTokens.length === 0) return [];
   if (prevTokens.length === 0) return currentTokens;
 
-  // Fast exact/tolerant prefix overlap check
   let common = 0;
   const minLen = Math.min(prevTokens.length, currentTokens.length);
   while (common < minLen) {
@@ -64,18 +60,14 @@ export function computeNewSpokenTokens(
     }
   }
 
-  // If current is strictly an extension of prev, return ONLY the newly added tail
   if (common === prevTokens.length) {
     return currentTokens.slice(common);
   }
 
-  // Sometimes ASR revises the very last interim word (e.g., "يتساء" -> "يتساءلون")
-  // Return from the revised index onward, capped safely to the last 4 words before revision
   if (common >= Math.max(1, prevTokens.length - 2)) {
     return currentTokens.slice(common);
   }
 
-  // Otherwise try suffix-prefix overlap (e.g. rolling sliding window on mobile ASR)
   const maxCheck = Math.min(prevTokens.length, currentTokens.length, 12);
   for (let overlap = maxCheck; overlap >= 2; overlap--) {
     let allMatch = true;
@@ -92,7 +84,6 @@ export function computeNewSpokenTokens(
     }
   }
 
-  // Brand-new utterance segment (ASR started a fresh result after a pause)
   return currentTokens;
 }
 
@@ -129,6 +120,37 @@ function skeletonize(norm: string): string {
   return norm[0] + body;
 }
 
+/**
+ * Strips common Arabic ASR tanween/accusative endings (e.g. "ثجاجا" / "ثجاجن" / "ثجاجان" -> "ثجاج").
+ */
+function stripTrailingTanween(norm: string): string {
+  if (norm.length >= 5 && norm.endsWith('ان')) return norm.slice(0, -2);
+  if (norm.length >= 4 && (norm.endsWith('ا') || norm.endsWith('ن'))) return norm.slice(0, -1);
+  return norm;
+}
+
+/**
+ * Phonetic Arabic consonant fingerprint resilient to common ASR letter confusions
+ * (ذ/ز/ظ -> ز, ث/س/ص -> س, ض/د -> د, ط/ت -> ت, ق/ك -> ك), vowel drops, and tanween endings.
+ * Used with HIGH sensitivity on the immediate expected cursor word so difficult Quranic words
+ * never stall recitation!
+ */
+export function phoneticFingerprint(norm: string): string {
+  const base = stripTrailingTanween(norm)
+    .replace(/[ذظ]/g, 'ز')
+    .replace(/[ثص]/g, 'س')
+    .replace(/ض/g, 'د')
+    .replace(/ط/g, 'ت')
+    .replace(/ق/g, 'ك');
+
+  if (base.length <= 2) return base;
+  const body = base
+    .slice(1)
+    .replace(/[اويء]/g, '')
+    .replace(/(.)\1+/g, '$1');
+  return base[0] + body;
+}
+
 const TINY_FORGIVABLE_PARTICLES = new Set([
   'و',
   'ف',
@@ -159,7 +181,6 @@ const TINY_FORGIVABLE_PARTICLES = new Set([
   'الا',
 ]);
 
-// Known Quranic assimilation merges where ASR often outputs 1 merged word for 2 Uthmani tokens
 const MERGED_PAIR_ALIASES: Record<string, string[]> = {
   مما: ['منما'],
   عما: ['عنما'],
@@ -181,14 +202,15 @@ const MERGED_PAIR_ALIASES: Record<string, string[]> = {
 export function wordsMatchForRecitation(
   spokenNorm: string,
   expectedNorm: string,
-  strict = false
+  strict = false,
+  highSensitivity = false
 ): boolean {
   if (!spokenNorm || !expectedNorm) return false;
   if (spokenNorm === expectedNorm) return true;
 
   if (skeletonize(spokenNorm) === skeletonize(expectedNorm)) return true;
 
-  // Handle common Arabic prefix "و" / "ف" split/attached variations
+  // Handle common Arabic prefix "و" / "ف" / "ب" / "ل" split/attached variations
   if (
     spokenNorm.length > 3 &&
     (spokenNorm.startsWith('و') || spokenNorm.startsWith('ف')) &&
@@ -206,31 +228,77 @@ export function wordsMatchForRecitation(
     return true;
   }
 
-  // Handle known Quranic merge aliases
   const aliases = MERGED_PAIR_ALIASES[spokenNorm];
   if (aliases && aliases.includes(expectedNorm)) return true;
 
   if (strict) return false;
 
+  // Tanween / accusative ending tolerance (e.g., "ثجاجا" <-> "ثجاجن" / "ثجاج")
+  const sTrim = stripTrailingTanween(spokenNorm);
+  const eTrim = stripTrailingTanween(expectedNorm);
+  if (sTrim === eTrim || skeletonize(sTrim) === skeletonize(eTrim)) return true;
+
+  // Phonetic fingerprint check (e.g., "ثجاجا" <-> "سجاجن", "مرصادا" <-> "مرسادن", "ظلمات" <-> "ضلمات")
+  const pSpoken = phoneticFingerprint(spokenNorm);
+  const pExpected = phoneticFingerprint(expectedNorm);
+  if (pSpoken.length >= 2 && pSpoken === pExpected) return true;
+
   const maxLen = Math.max(spokenNorm.length, expectedNorm.length);
   if (maxLen <= 2) return false;
 
   const dist = levenshtein(spokenNorm, expectedNorm);
-  if (maxLen <= 5) return dist <= 1;
-  return dist <= 2 && dist / maxLen <= 0.34;
+  if (maxLen <= 5) {
+    if (dist <= 1) return true;
+  } else if (dist <= 2 && dist / maxLen <= 0.34) {
+    return true;
+  }
+
+  // High-sensitivity tier (enabled ONLY for the immediate expected cursor word so hard/rare
+  // Quranic words never stall while cross-ayah jumps remain strictly guarded!)
+  if (highSensitivity) {
+    const pMax = Math.max(pSpoken.length, pExpected.length);
+    if (pMax >= 3 && levenshtein(pSpoken, pExpected) <= 1) {
+      return true;
+    }
+    // Long complex Quranic words (>= 6 chars, e.g., "فسيكفيكهم", "المعصرات", "انلزمكموها")
+    if (maxLen >= 6) {
+      if (dist <= 3 && dist / maxLen <= 0.44) return true;
+      if (pMax >= 5 && levenshtein(pSpoken, pExpected) <= 2 && levenshtein(pSpoken, pExpected) / pMax <= 0.4) {
+        return true;
+      }
+      // Prefix stem match if ASR clips the end of a long word
+      if (pSpoken.length >= 4 && pExpected.length >= 4 && (pExpected.startsWith(pSpoken) || pSpoken.startsWith(pExpected))) {
+        return true;
+      }
+    }
+    // Single-letter phonetic forgiveness on 3-char difficult words (e.g. "عم" <-> "عما", "نبا" <-> "نبأ")
+    if (maxLen === 3 && dist <= 1) return true;
+  }
+
+  return false;
 }
 
-function matchesMergedTwoExpected(spoken: string, exp1: string, exp2: string): boolean {
+function matchesMergedTwoExpected(
+  spoken: string,
+  exp1: string,
+  exp2: string,
+  highSensitivity: boolean
+): boolean {
   const joined = exp1 + exp2;
-  if (wordsMatchForRecitation(spoken, joined, false)) return true;
+  if (wordsMatchForRecitation(spoken, joined, false, highSensitivity)) return true;
   const aliases = MERGED_PAIR_ALIASES[spoken];
   if (aliases && aliases.includes(joined)) return true;
   return false;
 }
 
-function matchesSplitTwoSpoken(sp1: string, sp2: string, expected: string): boolean {
+function matchesSplitTwoSpoken(
+  sp1: string,
+  sp2: string,
+  expected: string,
+  highSensitivity: boolean
+): boolean {
   const joined = sp1 + sp2;
-  if (wordsMatchForRecitation(joined, expected, false)) return true;
+  if (wordsMatchForRecitation(joined, expected, false, highSensitivity)) return true;
   const aliases = MERGED_PAIR_ALIASES[joined];
   if (aliases && aliases.includes(expected)) return true;
   return false;
@@ -243,6 +311,8 @@ export interface AlignmentOptions {
   verseNumbers?: number[];
   /** True while SpeechRecognition result is still interim (requires stronger confirmation before jumping ahead) */
   isInterim?: boolean;
+  /** High-sensitivity matching for hard/rare Quranic words at the immediate cursor (default true) */
+  highSensitivity?: boolean;
 }
 
 export interface AlignmentStepResult {
@@ -255,9 +325,59 @@ export interface AlignmentStepResult {
 }
 
 /**
+ * Given multiple SpeechRecognition alternatives (e.g. `maxAlternatives = 5`),
+ * selects the alternative that best matches the expected Quranic words at `currentCursor`
+ * (preferring clean zero-skip direct advances over skips or non-matches).
+ */
+export function pickBestAlternativeTranscript(
+  alternatives: string[],
+  prevSlotTokens: string[],
+  expectedNormWords: string[],
+  currentCursor: number,
+  options: AlignmentOptions = {}
+): { transcript: string; currentSlotTokens: string[]; deltaTokens: string[]; step: AlignmentStepResult } {
+  const cleaned = alternatives.map((a) => a.trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return {
+      transcript: '',
+      currentSlotTokens: prevSlotTokens,
+      deltaTokens: [],
+      step: { newCursor: currentCursor, advancedBy: 0, skippedIndices: [], stumbledAtCursor: false },
+    };
+  }
+
+  let best: {
+    transcript: string;
+    currentSlotTokens: string[];
+    deltaTokens: string[];
+    step: AlignmentStepResult;
+    score: number;
+  } | null = null;
+
+  for (let idx = 0; idx < cleaned.length; idx++) {
+    const transcript = cleaned[idx];
+    const currentSlotTokens = tokenizeArabicTranscript(transcript);
+    const deltaTokens = computeNewSpokenTokens(prevSlotTokens, currentSlotTokens);
+    const step = advanceRecitationCursor(expectedNormWords, currentCursor, deltaTokens, options);
+
+    // Score prefers clean matched words, strongly penalizes skips, slight preference to primary ASR rank
+    const cleanMatches = Math.max(0, step.advancedBy - step.skippedIndices.length);
+    const score =
+      cleanMatches * 100 -
+      step.skippedIndices.length * 45 +
+      (step.advancedBy > 0 ? 20 : 0) -
+      idx * 2;
+
+    if (!best || score > best.score) {
+      best = { transcript, currentSlotTokens, deltaTokens, step, score };
+    }
+  }
+
+  return best!;
+}
+
+/**
  * Advances the recitation cursor smoothly across `expectedNormWords` using newly spoken tokens.
- *
- * Accepts either a raw Arabic string transcript OR a pre-tokenized delta string[].
  */
 export function advanceRecitationCursor(
   expectedNormWords: string[],
@@ -278,6 +398,7 @@ export function advanceRecitationCursor(
   const ayahJumpLookahead = opts.ayahJumpLookahead ?? 24;
   const verseNumbers = opts.verseNumbers;
   const isInterim = opts.isInterim ?? false;
+  const highSensitivity = opts.highSensitivity ?? true;
 
   const spokenWords = Array.isArray(spokenInput)
     ? spokenInput
@@ -302,14 +423,17 @@ export function advanceRecitationCursor(
     const spoken = recentSpoken[sIdx];
     const nextSpoken = sIdx + 1 < recentSpoken.length ? recentSpoken[sIdx + 1] : null;
 
-    // 1. Direct match on the exact expected next word (smoothest & fastest path — 0ms lag!)
-    if (wordsMatchForRecitation(spoken, expectedNormWords[cursor], false)) {
+    // 1. Direct match on the exact expected next word (HIGH sensitivity for hard Quranic words!)
+    if (wordsMatchForRecitation(spoken, expectedNormWords[cursor], false, highSensitivity)) {
       cursor += 1;
       continue;
     }
 
-    // 1b. 2-to-1 split match: ASR split 1 Uthmani word into 2 words (e.g. "يا" + "ايها" -> "يايها")
-    if (nextSpoken && matchesSplitTwoSpoken(spoken, nextSpoken, expectedNormWords[cursor])) {
+    // 1b. 2-to-1 split match: ASR split 1 Uthmani word into 2 words (e.g. "يا" + "ايها" -> "يايها", "فسيكفي" + "كهم" -> "فسيكفيكهم")
+    if (
+      nextSpoken &&
+      matchesSplitTwoSpoken(spoken, nextSpoken, expectedNormWords[cursor], highSensitivity)
+    ) {
       cursor += 1;
       sIdx += 1;
       continue;
@@ -318,16 +442,18 @@ export function advanceRecitationCursor(
     // 1c. 1-to-2 merge match: ASR merged 2 Uthmani words into 1 (e.g. "مما" -> "من" + "ما", "الا" -> "ان" + "لا")
     if (
       cursor + 1 < expectedNormWords.length &&
-      matchesMergedTwoExpected(spoken, expectedNormWords[cursor], expectedNormWords[cursor + 1])
+      matchesMergedTwoExpected(
+        spoken,
+        expectedNormWords[cursor],
+        expectedNormWords[cursor + 1],
+        highSensitivity
+      )
     ) {
       cursor += 2;
       continue;
     }
 
-    // 2. Guarded local lookahead (1..3 words ahead):
-    //    - Jump = 1 on same ayah OR tiny particle forgiveness: allowed immediately
-    //    - Jump >= 2 OR crossing into a DIFFERENT ayah: MUST be confirmed by the next spoken word
-    //      (bigram check) or final transcript, so a noisy interim word NEVER falsely jumps to the next ayah!
+    // 2. Guarded local lookahead (1..3 words ahead)
     let matchedLocal = -1;
     const maxLocal = Math.min(expectedNormWords.length - 1, cursor + localLookahead);
     const currentVerse = verseNumbers?.[cursor];
@@ -340,14 +466,13 @@ export function advanceRecitationCursor(
         currentVerse !== undefined &&
         verseNumbers[pos] !== currentVerse;
 
-      // Never jump across an ayah boundary on a single common/tiny word without bigram confirmation
       if (crossesAyah) {
         if (!nextSpoken || pos + 1 >= expectedNormWords.length) continue;
         const w2 = expectedNormWords[pos + 1];
         if (target.length < 3 && w2.length < 3) continue;
         if (
           wordsMatchForRecitation(spoken, target, true) &&
-          wordsMatchForRecitation(nextSpoken, w2, false)
+          wordsMatchForRecitation(nextSpoken, w2, false, highSensitivity)
         ) {
           matchedLocal = pos;
           break;
@@ -356,12 +481,11 @@ export function advanceRecitationCursor(
       }
 
       if (jump >= 2) {
-        // On interim results, require bigram confirmation before skipping 2+ words
         if (isInterim) {
           if (!nextSpoken || pos + 1 >= expectedNormWords.length) continue;
           if (
             wordsMatchForRecitation(spoken, target, true) &&
-            wordsMatchForRecitation(nextSpoken, expectedNormWords[pos + 1], false)
+            wordsMatchForRecitation(nextSpoken, expectedNormWords[pos + 1], false, highSensitivity)
           ) {
             matchedLocal = pos;
             break;
@@ -370,9 +494,8 @@ export function advanceRecitationCursor(
         }
         if (target.length < 3) continue;
         if (wordsMatchForRecitation(spoken, target, true)) {
-          // Prefer bigram check when another spoken word follows
           if (nextSpoken && pos + 1 < expectedNormWords.length) {
-            if (wordsMatchForRecitation(nextSpoken, expectedNormWords[pos + 1], false)) {
+            if (wordsMatchForRecitation(nextSpoken, expectedNormWords[pos + 1], false, highSensitivity)) {
               matchedLocal = pos;
               break;
             }
@@ -382,13 +505,11 @@ export function advanceRecitationCursor(
           }
         }
       } else {
-        // jump === 1 within same ayah: allow if target matches clearly
         const isTinySkipped =
           expectedNormWords[cursor].length <= 2 ||
           TINY_FORGIVABLE_PARTICLES.has(expectedNormWords[cursor]);
-        // If skipping a REAL word on interim result, require either non-tiny match + confirmation or final
         if (!isTinySkipped && isInterim && target.length <= 3) continue;
-        if (wordsMatchForRecitation(spoken, target, !isTinySkipped)) {
+        if (wordsMatchForRecitation(spoken, target, !isTinySkipped, highSensitivity && isTinySkipped)) {
           matchedLocal = pos;
           break;
         }
@@ -411,10 +532,7 @@ export function advanceRecitationCursor(
       continue;
     }
 
-    // 3. Cross-ayah jump detection (2-word consecutive bigram up to `ayahJumpLookahead` words ahead):
-    //    If user got confused on an ayah and jumped ahead to recite the following ayah,
-    //    catch up smoothly AND mark every missed word in between as RED!
-    //    Guard: Both words cannot be tiny common particles, and at least one word must be distinctive (>= 3 chars).
+    // 3. Cross-ayah jump detection (2-word consecutive bigram up to `ayahJumpLookahead` words ahead)
     if (nextSpoken) {
       const maxJump = Math.min(expectedNormWords.length - 2, cursor + ayahJumpLookahead);
       let bigramStart = -1;
@@ -424,12 +542,11 @@ export function advanceRecitationCursor(
         const w2 = expectedNormWords[pos + 1];
         if (w1.length < 3 && w2.length < 3) continue;
         if (TINY_FORGIVABLE_PARTICLES.has(w1) && TINY_FORGIVABLE_PARTICLES.has(w2)) continue;
-        // On unstable interim text, require at least one word >= 4 chars so short noises never false-jump
         if (isInterim && w1.length < 4 && w2.length < 4) continue;
 
         if (
           wordsMatchForRecitation(spoken, w1, true) &&
-          wordsMatchForRecitation(nextSpoken, w2, false)
+          wordsMatchForRecitation(nextSpoken, w2, false, highSensitivity)
         ) {
           bigramStart = pos;
           break;
@@ -446,7 +563,6 @@ export function advanceRecitationCursor(
       }
     }
 
-    // Word didn't match cursor or lookahead
     if (spoken.length >= 2) {
       unmatchedCount += 1;
     }
